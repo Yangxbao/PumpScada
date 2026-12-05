@@ -1,4 +1,5 @@
 using PumpScada.Controls;
+using PumpScada.Core.Configuration;
 using PumpScada.Core.Models;
 using PumpScada.Core.Services;
 
@@ -58,6 +59,10 @@ public sealed class OverviewPage : UserControl
         };
 
         BuildLayout();
+
+        // 布局：拖完即时存盘；启动时若存在自定义方案就套上并切到自动布线
+        _process.LayoutCommitted += (_, _) => SaveLayout();
+        LoadSavedLayout();
         WireCommands();
 
         _runtime.SnapshotReceived += OnSnapshot;
@@ -151,20 +156,22 @@ public sealed class OverviewPage : UserControl
         var bar = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 6,
+            ColumnCount = 7,
             RowCount = 1,
             BackColor = Color.Transparent,
             Margin = new Padding(0)
         };
         bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        for (var i = 0; i < 4; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
+        for (var i = 0; i < 6; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i < 4 ? 104f : 96f));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
         var surgeButton = UiFactory.Button("水锤冲击", true);
         var cutoffButton = UiFactory.Button("管网停水");
         var faultButton = UiFactory.Button("循环泵跳闸");
         var clearButton = UiFactory.Button("恢复工况");
-        foreach (var button in new[] { surgeButton, cutoffButton, faultButton, clearButton })
+        var layoutButton = UiFactory.Button("编辑布局");
+        var resetLayoutButton = UiFactory.Button("恢复默认");
+        foreach (var button in new[] { surgeButton, cutoffButton, faultButton, clearButton, layoutButton, resetLayoutButton })
         {
             button.Dock = DockStyle.Fill;
             button.Margin = new Padding(0, 2, 8, 2);
@@ -174,16 +181,20 @@ public sealed class OverviewPage : UserControl
         cutoffButton.Click += (_, _) => Disturb("cutoff");
         faultButton.Click += (_, _) => Disturb("fault");
         clearButton.Click += (_, _) => Disturb("clear");
+        layoutButton.Click += (_, _) => ToggleLayoutEdit(layoutButton);
+        resetLayoutButton.Click += (_, _) => ResetLayout();
 
         bar.Controls.Add(surgeButton, 0, 0);
         bar.Controls.Add(cutoffButton, 1, 0);
         bar.Controls.Add(faultButton, 2, 0);
         bar.Controls.Add(clearButton, 3, 0);
+        bar.Controls.Add(layoutButton, 4, 0);
+        bar.Controls.Add(resetLayoutButton, 5, 0);
 
         _disturbText.Dock = DockStyle.Fill;
         _disturbText.TextAlign = ContentAlignment.MiddleLeft;
         _disturbText.Margin = new Padding(10, 0, 0, 0);
-        bar.Controls.Add(_disturbText, 4, 0);
+        bar.Controls.Add(_disturbText, 6, 0);
 
         var enabled = _runtime.Simulator is not null;
         foreach (var button in new[] { surgeButton, cutoffButton, faultButton, clearButton })
@@ -191,11 +202,77 @@ public sealed class OverviewPage : UserControl
             button.Enabled = enabled;
         }
 
+        // 布局编辑是工程师/管理员权限（EditTagConfig），操作员与观察员点了也不会生效
+        var canEditLayout = _runtime.Users.Can(Permission.EditTagConfig);
+        layoutButton.Enabled = canEditLayout;
+        resetLayoutButton.Enabled = canEditLayout;
+        if (!canEditLayout)
+        {
+            var tip = new ToolTip();
+            tip.SetToolTip(layoutButton, "需要工程师或管理员权限");
+            tip.SetToolTip(resetLayoutButton, "需要工程师或管理员权限");
+        }
+
         _disturbText.Text = enabled ? "工况正常" : "当前为真实 PLC 模式，扰动注入不可用";
         _disturbText.Margin = new Padding(14, 10, 0, 0);
 
         card.Controls.Add(bar);
         return card;
+    }
+
+    private void ToggleLayoutEdit(Button button)
+    {
+        if (!_runtime.Users.Can(Permission.EditTagConfig))
+        {
+            _runtime.Audit.Write(AuditCategory.Config, "编辑工艺图布局", "权限不足，已拒绝", false);
+            _disturbText.Text = "权限不足：需要工程师或管理员";
+            _disturbText.ForeColor = Theme.Warning;
+            return;
+        }
+
+        _process.EditMode = !_process.EditMode;
+        button.Text = _process.EditMode ? "完成编辑" : "编辑布局";
+        _disturbText.Text = _process.EditMode
+            ? "拖动设备调整摆放，松手即保存"
+            : "布局已保存";
+        _disturbText.ForeColor = _process.EditMode ? Theme.Accent : Theme.TextDim;
+        _runtime.Audit.Write(AuditCategory.Config, "编辑工艺图布局",
+            _process.EditMode ? "进入编辑模式" : "退出编辑模式");
+    }
+
+    private void ResetLayout()
+    {
+        if (!_runtime.Users.Can(Permission.EditTagConfig)) return;
+
+        _process.ResetLayout();
+        FlowLayoutStore.Delete(FlowLayoutStore.DefaultPath);
+        _disturbText.Text = "已恢复出厂排布";
+        _disturbText.ForeColor = Theme.TextDim;
+        _runtime.Audit.Write(AuditCategory.Config, "工艺图布局", "恢复默认排布");
+    }
+
+    private void LoadSavedLayout()
+    {
+        if (FlowLayoutStore.Load(FlowLayoutStore.DefaultPath) is not { } layout) return;
+
+        _process.ApplyLayout(layout.Devices.Select(pair => new KeyValuePair<string, (float X, float Y, float Width, float Height)>(
+            pair.Key, (pair.Value.X, pair.Value.Y, pair.Value.Width, pair.Value.Height))));
+    }
+
+    private void SaveLayout()
+    {
+        var layout = new FlowLayout
+        {
+            Note = _runtime.OperatorName,
+            UpdatedAt = DateTime.Now
+        };
+        foreach (var (key, box) in _process.CaptureLayout())
+        {
+            layout.Devices[key] = new LayoutBox(box.X, box.Y, box.Width, box.Height);
+        }
+
+        FlowLayoutStore.Save(layout, FlowLayoutStore.DefaultPath);
+        _runtime.Audit.Write(AuditCategory.Config, "工艺图布局", "保存自定义排布");
     }
 
     private void Disturb(string kind)
@@ -530,6 +607,7 @@ public sealed class OverviewPage : UserControl
         base.Dispose(disposing);
     }
 }
+
 
 
 

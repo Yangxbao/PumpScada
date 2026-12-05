@@ -11,7 +11,7 @@
 [![WinForms](https://img.shields.io/badge/UI-WinForms%20%2B%20GDI%2B-0b63a3)](https://learn.microsoft.com/dotnet/desktop/winforms/)
 [![Modbus](https://img.shields.io/badge/Protocol-Modbus%20TCP%20%2F%20RTU-2ea043)](#-通信层手写协议栈)
 [![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)](#-数据层)
-[![tests](https://img.shields.io/badge/tests-37%20passed-success)](#-工程质量)
+[![tests](https://img.shields.io/badge/tests-40%20passed-success)](#-工程质量)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 <img src="docs/images/page_overview.png" alt="监控总览" width="100%">
@@ -96,6 +96,16 @@
 | 循环泵跳闸 | 指定泵强制故障并撤销命令 | 泵体红色闪烁、设备故障报警、台账故障次数 +1 |
 | 恢复工况 | 清空所有扰动计时 | 压力回落、报警自动恢复、曲线回到稳态 |
 
+### 🖱 工艺图布局编辑（工程师 / 管理员）
+
+真实组态软件里画面是可编辑的：现场管路改了，工程师自己把设备拖到新位置，不用等开发改代码。
+
+- 总览页「编辑布局」按钮，**只有工程师/管理员**（`Permission.EditTagConfig`）能进，操作员点下去直接拒绝并写审计
+- 编辑态下 17 个设备（泵 / 水箱 / 阀门）都能拖，鼠标变四向箭头，松手即保存
+- 存成 `flow-layout.json`（设计坐标 1700×860，不带像素），换分辨率、换机器拷过去都能还原
+- 自定义布局启用**自动布线**：管线从设备锚点重新走线（横—竖—横），拖多远连线都不脱钩
+- 「恢复默认」一键回到出厂排布，同时删掉布局文件；坐标越界会被夹回画布，不会把设备拖丢
+
 ### 🔌 通信层（手写协议栈）
 
 | 实现 | 说明 |
@@ -148,7 +158,7 @@
 | 存储 | **Microsoft.Data.Sqlite** 8.0.8 | 采样、报警、账号、审计、台账、班次六张表 |
 | 架构 | **Microsoft.Extensions.DependencyInjection** 8.0.1 | 组合根 `Program.cs`，服务全单例 |
 | 配置 | `appsettings.json` + `tags.json` | 点位表驱动，加点位不改代码 |
-| 测试 | **xUnit** 2.8.1 | 37 个用例：CRC16、报警状态机、联锁、权限、PBKDF2、班次积分、仿真模型 |
+| 测试 | **xUnit** 2.8.1 | 40 个用例：CRC16、报警状态机、联锁、权限、PBKDF2、班次积分、仿真模型 |
 | CI | **GitHub Actions** | restore / build / test / publish，测试结果上传 |
 
 ---
@@ -275,7 +285,7 @@ PumpScada/
 
 ## 工程质量
 
-- **37 个单元测试**全部通过：CRC16 标准报文、报警死区/确认/抑制状态机、联锁规则、角色权限、PBKDF2 校验、班次积分、仿真模型（水锤升压、停水降液位、消防泵低液位跳闸、高区泵升压）
+- **40 个单元测试**全部通过：CRC16 标准报文、报警死区/确认/抑制状态机、联锁规则、角色权限、PBKDF2 校验、班次积分、仿真模型（水锤升压、停水降液位、消防泵低液位跳闸、高区泵升压）
 - CI 每次 push 都跑 `restore → build → test → publish`
 - 三层解耦，`Core` 不引用任何 UI 程序集
 - 点位表外置，改工艺不改代码
@@ -291,6 +301,7 @@ PumpScada/
 - [x] 设备台账（运行小时 / 启停 / 故障 / 保养）
 - [x] 班次水量、吨水电耗与班报导出
 - [x] 5 泵 5 罐三分区站型 + 事故工况模拟
+- [x] 工艺图布局编辑（拖拽 + JSON 存盘 + 自动布线 + 权限控制）
 - [x] 单元测试与 CI
 - [ ] OPC UA 客户端（`IPlcClient` 新实现）
 - [ ] 报警短信 / 企业微信 / 钉钉推送
@@ -314,4 +325,5 @@ PumpScada/
 [MIT](LICENSE) © Yangxbao
 
 <div align="center"><sub>如果这个项目对你的 C# 上位机学习有帮助，点个 ⭐ 就是最好的支持</sub></div>
+
 

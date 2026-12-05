@@ -15,40 +15,45 @@ public sealed class ProcessFlowPanel : Panel
     private const float DesignHeight = 860f;
 
     private readonly System.Windows.Forms.Timer _timer;
+    private readonly Dictionary<string, RectangleF> _defaults = new();
+    private Control? _dragTarget;
+    private Rectangle _dragOrigin;
+    private Point _dragStart;
+    private bool _dragMoved;
     private float _dashOffset;
     private string _flowText = string.Empty;
     private string _manifoldText = string.Empty;
     private bool _surge;
 
     // ---- 低区：进水与三台进水泵 ----
-    private static readonly RectangleF Pump1Rect = new(176, 112, 78, 92);
-    private static readonly RectangleF Pump2Rect = new(248, 344, 78, 92);
-    private static readonly RectangleF Pump3Rect = new(176, 592, 78, 92);
+    private RectangleF Pump1Rect = new(176, 112, 78, 92);
+    private RectangleF Pump2Rect = new(248, 344, 78, 92);
+    private RectangleF Pump3Rect = new(176, 592, 78, 92);
 
     // ---- 三座主水箱：不同批次，尺寸标高都不一样 ----
-    private static readonly RectangleF Tank1Rect = new(432, 118, 98, 190);
-    private static readonly RectangleF Tank2Rect = new(612, 186, 78, 148);
-    private static readonly RectangleF Tank3Rect = new(786, 88, 108, 236);
+    private RectangleF Tank1Rect = new(432, 118, 98, 190);
+    private RectangleF Tank2Rect = new(612, 186, 78, 148);
+    private RectangleF Tank3Rect = new(786, 88, 108, 236);
 
-    private static readonly RectangleF Circ1Rect = new(470, 496, 74, 90);
-    private static readonly RectangleF Circ2Rect = new(634, 452, 74, 90);
-    private static readonly RectangleF Circ3Rect = new(824, 508, 74, 90);
+    private RectangleF Circ1Rect = new(470, 496, 74, 90);
+    private RectangleF Circ2Rect = new(634, 452, 74, 90);
+    private RectangleF Circ3Rect = new(824, 508, 74, 90);
 
-    private static readonly RectangleF InletValveRect = new(56, 430, 56, 36);
-    private static readonly RectangleF OutletValveRect = new(1030, 532, 52, 34);
+    private RectangleF InletValveRect = new(56, 430, 56, 36);
+    private RectangleF OutletValveRect = new(1030, 532, 52, 34);
 
     /// <summary>稳压罐（立式气压罐），挂在出水总管支路上。</summary>
-    private static readonly RectangleF SurgeTankRect = new(912, 316, 70, 118);
+    private RectangleF SurgeTankRect = new(912, 316, 70, 118);
 
     // ---- 高区：屋顶水箱 + 高区加压泵 ----
-    private static readonly RectangleF Tank4Rect = new(1150, 96, 92, 168);
-    private static readonly RectangleF Pump4Rect = new(1068, 456, 74, 88);
-    private static readonly RectangleF HighValveRect = new(1200, 330, 52, 30);
+    private RectangleF Tank4Rect = new(1150, 96, 92, 168);
+    private RectangleF Pump4Rect = new(1068, 456, 74, 88);
+    private RectangleF HighValveRect = new(1200, 330, 52, 30);
 
     // ---- 消防：消防水箱 + 消防泵 ----
-    private static readonly RectangleF Tank5Rect = new(1090, 640, 130, 150);
-    private static readonly RectangleF Pump5Rect = new(1270, 710, 74, 88);
-    private static readonly RectangleF FireValveRect = new(1360, 733, 52, 30);
+    private RectangleF Tank5Rect = new(1090, 640, 130, 150);
+    private RectangleF Pump5Rect = new(1270, 710, 74, 88);
+    private RectangleF FireValveRect = new(1360, 733, 52, 30);
 
     public ProcessFlowPanel()
     {
@@ -82,6 +87,25 @@ public sealed class ProcessFlowPanel : Panel
             Tank1, Tank2, Tank3, Tank4, Tank5,
             InletValve, OutletValve, HighZoneValve, FireValve
         });
+
+        // 设备键与布局文件里的键一一对应，也是拖拽时认设备的依据
+        foreach (var (control, key) in new (Control Control, string Key)[]
+                 {
+                     (Pump1, "Pump1"), (Pump2, "Pump2"), (Pump3, "Pump3"),
+                     (Pump4, "Pump4"), (Pump5, "Pump5"),
+                     (Tank1, "Tank1"), (Tank2, "Tank2"), (Tank3, "Tank3"),
+                     (Tank4, "Tank4"), (Tank5, "Tank5"),
+                     (Circ1, "Circ1"), (Circ2, "Circ2"), (Circ3, "Circ3"),
+                     (InletValve, "InletValve"), (OutletValve, "OutletValve"),
+                     (HighZoneValve, "HighZoneValve"), (FireValve, "FireValve")
+                 })
+        {
+            control.Name = key;
+            control.MouseDown += DeviceMouseDown;
+            control.MouseMove += DeviceMouseMove;
+            control.MouseUp += DeviceMouseUp;
+            _defaults[key] = GetRect(key);
+        }
 
         _timer = new System.Windows.Forms.Timer { Interval = 60 };
         _timer.Tick += (_, _) =>
@@ -145,6 +169,182 @@ public sealed class ProcessFlowPanel : Panel
     {
         get => _surge;
         set { _surge = value; Invalidate(); }
+    }
+
+    // ===================== 布局编辑（工程师 / 管理员） =====================
+
+    private bool _editMode;
+    private bool _autoRoute;
+
+    /// <summary>布局被改动并落位后触发，参数是设备键；界面据此存盘。</summary>
+    public event EventHandler<string>? LayoutCommitted;
+
+    /// <summary>编辑态：设备可拖动，鼠标变四向箭头。</summary>
+    public bool EditMode
+    {
+        get => _editMode;
+        set
+        {
+            if (_editMode == value) return;
+            _editMode = value;
+            Cursor = value ? Cursors.SizeAll : Cursors.Default;
+            foreach (Control control in Controls) control.Cursor = Cursor;
+            if (!value)
+            {
+                foreach (Control control in Controls) control.Invalidate();
+            }
+
+            Invalidate();
+        }
+    }
+
+    /// <summary>是否按"设备锚点自动布线"重画管道（自定义布局时启用）。</summary>
+    public bool AutoRoute
+    {
+        get => _autoRoute;
+        set
+        {
+            if (_autoRoute == value) return;
+            _autoRoute = value;
+            Invalidate();
+        }
+    }
+
+    public IReadOnlyDictionary<string, (float X, float Y, float Width, float Height)> CaptureLayout()
+    {
+        var result = new Dictionary<string, (float, float, float, float)>();
+        foreach (var key in _defaults.Keys)
+        {
+            var rect = GetRect(key);
+            result[key] = (rect.X, rect.Y, rect.Width, rect.Height);
+        }
+
+        return result;
+    }
+
+    /// <summary>套用一套外部布局（来自 JSON），未出现的设备保持默认。</summary>
+    public void ApplyLayout(IEnumerable<KeyValuePair<string, (float X, float Y, float Width, float Height)>> layout)
+    {
+        foreach (var (key, box) in layout)
+        {
+            if (!_defaults.ContainsKey(key)) continue;
+            SetRect(key, new RectangleF(box.X, box.Y, box.Width, box.Height));
+        }
+
+        AutoRoute = true;
+        LayoutChildren();
+        Invalidate();
+    }
+
+    /// <summary>恢复出厂排布：位置回到设计稿，管道回到手绘走线。</summary>
+    public void ResetLayout()
+    {
+        foreach (var (key, rect) in _defaults) SetRect(key, rect);
+        AutoRoute = false;
+        LayoutChildren();
+        Invalidate();
+    }
+
+    private RectangleF GetRect(string key) => key switch
+    {
+        "Pump1" => Pump1Rect,
+        "Pump2" => Pump2Rect,
+        "Pump3" => Pump3Rect,
+        "Pump4" => Pump4Rect,
+        "Pump5" => Pump5Rect,
+        "Tank1" => Tank1Rect,
+        "Tank2" => Tank2Rect,
+        "Tank3" => Tank3Rect,
+        "Tank4" => Tank4Rect,
+        "Tank5" => Tank5Rect,
+        "Circ1" => Circ1Rect,
+        "Circ2" => Circ2Rect,
+        "Circ3" => Circ3Rect,
+        "InletValve" => InletValveRect,
+        "OutletValve" => OutletValveRect,
+        "HighZoneValve" => HighValveRect,
+        "FireValve" => FireValveRect,
+        _ => RectangleF.Empty
+    };
+
+    private void SetRect(string key, RectangleF rect)
+    {
+        switch (key)
+        {
+            case "Pump1": Pump1Rect = rect; break;
+            case "Pump2": Pump2Rect = rect; break;
+            case "Pump3": Pump3Rect = rect; break;
+            case "Pump4": Pump4Rect = rect; break;
+            case "Pump5": Pump5Rect = rect; break;
+            case "Tank1": Tank1Rect = rect; break;
+            case "Tank2": Tank2Rect = rect; break;
+            case "Tank3": Tank3Rect = rect; break;
+            case "Tank4": Tank4Rect = rect; break;
+            case "Tank5": Tank5Rect = rect; break;
+            case "Circ1": Circ1Rect = rect; break;
+            case "Circ2": Circ2Rect = rect; break;
+            case "Circ3": Circ3Rect = rect; break;
+            case "InletValve": InletValveRect = rect; break;
+            case "OutletValve": OutletValveRect = rect; break;
+            case "HighZoneValve": HighValveRect = rect; break;
+            case "FireValve": FireValveRect = rect; break;
+        }
+    }
+
+    private void DeviceMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (!_editMode || sender is not Control control || e.Button != MouseButtons.Left) return;
+        _dragTarget = control;
+        _dragOrigin = control.Bounds;
+        _dragStart = Cursor.Position;
+        _dragMoved = false;
+    }
+
+    private void DeviceMouseMove(object? sender, MouseEventArgs e)
+    {
+        if (!_editMode || _dragTarget is null) return;
+
+        var delta = new Size(Cursor.Position.X - _dragStart.X, Cursor.Position.Y - _dragStart.Y);
+        if (!_dragMoved && Math.Abs(delta.Width) < 2 && Math.Abs(delta.Height) < 2) return;
+
+        _dragMoved = true;
+        var bounds = new Rectangle(_dragOrigin.X + delta.Width, _dragOrigin.Y + delta.Height,
+            _dragOrigin.Width, _dragOrigin.Height);
+        _dragTarget.Bounds = bounds;
+        SyncRectFromBounds(_dragTarget);
+        Invalidate();
+    }
+
+    private void DeviceMouseUp(object? sender, MouseEventArgs e)
+    {
+        if (_dragTarget is null) return;
+        var control = _dragTarget;
+        _dragTarget = null;
+        if (!_dragMoved) return;
+
+        SyncRectFromBounds(control);
+        LayoutCommitted?.Invoke(this, control.Name);
+    }
+
+    /// <summary>把屏幕坐标反算回设计坐标，存盘时只存设计坐标，换分辨率也不会跑偏。</summary>
+    private void SyncRectFromBounds(Control control)
+    {
+        var (scale, offsetX, offsetY) = GetTransform();
+        if (scale <= 0) return;
+
+        var rect = new RectangleF(
+            (control.Left - offsetX) / scale,
+            (control.Top - offsetY) / scale,
+            control.Width / scale,
+            control.Height / scale);
+        SetRect(control.Name, rect);
+    }
+
+    private (float Scale, float OffsetX, float OffsetY) GetTransform()
+    {
+        if (Width < 400 || Height < 260) return (0, 0, 0);
+        var scale = Math.Min(Width / DesignWidth, Height / DesignHeight);
+        return (scale, (Width - DesignWidth * scale) / 2f, (Height - DesignHeight * scale) / 2f);
     }
 
     protected override void OnResize(EventArgs eventargs)
@@ -213,6 +413,8 @@ public sealed class ProcessFlowPanel : Panel
         float p2Y = Pump2.Top + Pump2.Height * 0.46f;
         float p3Y = Pump3.Top + Pump3.Height * 0.46f;
 
+        if (!_autoRoute)
+        {
         // ================= 低区进水 =================
         var valveInY = InletValve.Top + InletValve.Height / 2f;
         DrawPipe(g, new[] { new PointF(4, valveInY), new PointF(InletValve.Left, valveInY) }, inletActive && inletValveOpen);
@@ -361,9 +563,79 @@ public sealed class ProcessFlowPanel : Panel
 
         DrawSurgeTank(g);
         DrawLabels(g);
+        }
+        else
+        {
+            DrawAutoRouting(g);
+        }
     }
 
     // ---------------- 图元 ----------------
+
+    /// <summary>
+    /// 自定义布局下的自动布线：不管设备被拖到哪儿，管线都从设备锚点重新走
+    /// （两段折线，横 — 竖 — 横），保证"连线不脱钩"。
+    /// </summary>
+    private void DrawAutoRouting(Graphics g)
+    {
+        var inletOpen = InletValve.IsOpen;
+        var outletOpen = OutletValve.IsOpen;
+        var inletActive = Pump1.State == PumpState.Running || Pump2.State == PumpState.Running || Pump3.State == PumpState.Running;
+        var lowActive = Circ1.State == PumpState.Running || Circ2.State == PumpState.Running || Circ3.State == PumpState.Running;
+
+        PointF In(Control c) => new(c.Left, c.Top + c.Height / 2f);
+        PointF Out(Control c) => new(c.Right, c.Top + c.Height / 2f);
+        PointF TopC(Control c) => new(c.Left + c.Width / 2f, c.Top);
+        PointF BotC(Control c) => new(c.Left + c.Width / 2f, c.Bottom);
+
+        void Link(PointF a, PointF b, bool active, bool surge = false)
+        {
+            var midX = (a.X + b.X) / 2f;
+            DrawPipe(g, new[] { a, new PointF(midX, a.Y), new PointF(midX, b.Y), b }, active, surge);
+        }
+
+        // 市政进水 → 三台进水泵
+        foreach (var pump in new[] { Pump1, Pump2, Pump3 })
+        {
+            Link(Out(InletValve), In(pump), inletActive && inletOpen);
+        }
+
+        // 三台进水泵 → 三座水箱
+        foreach (var (pump, tank) in new[] { (Pump1, Tank1), (Pump2, Tank2), (Pump3, Tank3) })
+        {
+            Link(Out(pump), TopC(tank), pump.State == PumpState.Running);
+        }
+
+        // 三座水箱 → 三台循环泵
+        foreach (var (tank, circ) in new[] { (Tank1, Circ1), (Tank2, Circ2), (Tank3, Circ3) })
+        {
+            Link(BotC(tank), In(circ), circ.State == PumpState.Running);
+        }
+
+        // 三台循环泵 → 低区出水阀
+        foreach (var circ in new[] { Circ1, Circ2, Circ3 })
+        {
+            Link(Out(circ), In(OutletValve), circ.State == PumpState.Running && outletOpen);
+        }
+
+        // 出水总管 → 高区（4#泵 → 屋顶水箱 → 高区阀）
+        Link(In(OutletValve), In(Pump4), Pump4.State == PumpState.Running, _surge);
+        Link(Out(Pump4), TopC(Tank4), Pump4.State == PumpState.Running);
+        Link(BotC(Tank4), In(HighZoneValve), HighZoneValve.IsOpen && Tank4.Value > 0.05, _surge);
+
+        // 出水总管 → 消防（水箱 → 5#泵 → 消防阀）
+        Link(In(OutletValve), TopC(Tank5), outletOpen && lowActive);
+        Link(BotC(Tank5), In(Pump5), Pump5.State == PumpState.Running);
+        Link(Out(Pump5), In(FireValve), Pump5.State == PumpState.Running);
+
+        // 用户侧出口箭头
+        DrawArrow(g, OutletValve.Right + 24, OutletValve.Top + OutletValve.Height / 2f, outletOpen);
+        DrawArrow(g, HighZoneValve.Right + 24, HighZoneValve.Top + HighZoneValve.Height / 2f, HighZoneValve.IsOpen);
+        DrawArrow(g, FireValve.Right + 24, FireValve.Top + FireValve.Height / 2f, FireValve.IsOpen);
+
+        using var hint = new SolidBrush(Color.FromArgb(120, 170, 210));
+        g.DrawString("自定义布局 · 自动布线", Theme.Font(8f), hint, 10, DesignHeight - 24);
+    }
 
     private void DrawSurgeTank(Graphics g)
     {
@@ -641,4 +913,6 @@ public sealed class ProcessFlowPanel : Panel
         base.Dispose(disposing);
     }
 }
+
+
 
