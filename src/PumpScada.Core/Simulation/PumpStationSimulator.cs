@@ -13,12 +13,20 @@ public sealed class PumpStationSimulator
 {
     /// <summary>水箱满量程（m），对应仪表量程 0~3。</summary>
     public const double TankFullScale = 3.0;
+    public const double RoofTankFull = 2.85;   // 4#屋顶水箱（高区）
+    public const double FireTankFull = 2.95;   // 5#消防水箱
 
     /// <summary>单台进水泵额定流量 m³/h。</summary>
     public const double PumpFlow = 50;
 
     /// <summary>单台循环泵额定流量 m³/h。</summary>
     public const double CircFlow = 45;
+
+    /// <summary>高区加压泵额定流量 m³/h。</summary>
+    public const double HighZoneFlow = 32;
+
+    /// <summary>消防泵额定流量 m³/h。</summary>
+    public const double FireFlow = 60;
 
     private static readonly Dictionary<ushort, double> Scales = new()
     {
@@ -34,6 +42,11 @@ public sealed class PumpStationSimulator
         [RegisterMap.Tank3Level] = 100,
         [RegisterMap.Tank3Pressure] = 100,
         [RegisterMap.ManifoldPressure] = 100,
+        [RegisterMap.Tank4Level] = 100,
+        [RegisterMap.Tank4Pressure] = 100,
+        [RegisterMap.Tank5Level] = 100,
+        [RegisterMap.Tank5Pressure] = 100,
+        [RegisterMap.HighZonePressure] = 100,
         [RegisterMap.FlowRate] = 10
     };
 
@@ -44,6 +57,9 @@ public sealed class PumpStationSimulator
     private double _tank1 = 1.62;
     private double _tank2 = 1.35;
     private double _tank3 = 1.12;
+    private double _tank4 = 1.35;      // 4# 高区水箱
+    private double _tank5 = 2.62;      // 5# 消防水箱（平时保持满水）
+    private double _highZonePressure = 4.05;
     private double _inletTemp1 = 22.53;
     private double _inletTemp2 = 24.85;
     private double _outletTemp = 26.27;
@@ -54,6 +70,8 @@ public sealed class PumpStationSimulator
     private double _pump1Hours;
     private double _pump2Hours;
     private double _pump3Hours;
+    private double _pump4Hours;
+    private double _pump5Hours;
 
     private int _pump1FaultTimer;
     private int _pump2FaultTimer;
@@ -61,6 +79,8 @@ public sealed class PumpStationSimulator
     private int _circ1FaultTimer;
     private int _circ2FaultTimer;
     private int _circ3FaultTimer;
+    private int _pump4FaultTimer;
+    private int _pump5FaultTimer;
 
     // 扰动工况
     private double _surgeRemaining;      // 水锤剩余秒数
@@ -74,6 +94,8 @@ public sealed class PumpStationSimulator
         _registers[RegisterMap.CmdOutletValve] = 1;
         _registers[RegisterMap.CmdPump1] = 1;
         _registers[RegisterMap.CmdCircPump1] = 1;
+        _registers[RegisterMap.CmdHighValve] = 1;
+        _registers[RegisterMap.CmdFireValve] = 1;
         PushToRegisters();
     }
 
@@ -132,6 +154,8 @@ public sealed class PumpStationSimulator
                 case "CircPump1": _registers[RegisterMap.CmdCircPump1] = 0; _circ1FaultTimer = seconds; break;
                 case "CircPump2": _registers[RegisterMap.CmdCircPump2] = 0; _circ2FaultTimer = seconds; break;
                 case "CircPump3": _registers[RegisterMap.CmdCircPump3] = 0; _circ3FaultTimer = seconds; break;
+                case "Pump4": _registers[RegisterMap.CmdPump4] = 0; _pump4FaultTimer = seconds; break;
+                case "Pump5": _registers[RegisterMap.CmdPump5] = 0; _pump5FaultTimer = seconds; break;
             }
         }
     }
@@ -166,6 +190,10 @@ public sealed class PumpStationSimulator
             bool inletValve = _registers[RegisterMap.CmdInletValve] == 1;
             bool outletValve = _registers[RegisterMap.CmdOutletValve] == 1;
             bool reliefValve = _registers[RegisterMap.CmdReliefValve] == 1;
+            bool pump4 = _registers[RegisterMap.CmdPump4] == 1;
+            bool pump5 = _registers[RegisterMap.CmdPump5] == 1;
+            bool highValve = _registers[RegisterMap.CmdHighValve] == 1;
+            bool fireValve = _registers[RegisterMap.CmdFireValve] == 1;
 
             // 故障中的设备不接受启动命令
             if (TickFault(ref _pump1FaultTimer, RegisterMap.CmdPump1, RegisterMap.Pump1State)) pump1 = false;
@@ -174,6 +202,8 @@ public sealed class PumpStationSimulator
             if (TickFault(ref _circ1FaultTimer, RegisterMap.CmdCircPump1, RegisterMap.CircPump1State)) circ1 = false;
             if (TickFault(ref _circ2FaultTimer, RegisterMap.CmdCircPump2, RegisterMap.CircPump2State)) circ2 = false;
             if (TickFault(ref _circ3FaultTimer, RegisterMap.CmdCircPump3, RegisterMap.CircPump3State)) circ3 = false;
+            if (TickFault(ref _pump4FaultTimer, RegisterMap.CmdPump4, RegisterMap.Pump4State)) pump4 = false;
+            if (TickFault(ref _pump5FaultTimer, RegisterMap.CmdPump5, RegisterMap.Pump5State)) pump5 = false;
 
             // 干转保护：液位过低，循环泵跳闸
             if (circ1 && _tank1 < 0.12) { _registers[RegisterMap.CmdCircPump1] = 0; circ1 = false; _circ1FaultTimer = 6; }
@@ -256,9 +286,58 @@ public sealed class PumpStationSimulator
             _inletTemp2 = Math.Clamp(Walk(_inletTemp2, 24.8 + load, seconds, 0.05), 0, 99);
             _outletTemp = Math.Clamp(Walk(_outletTemp, _inletTemp1 + 3.6 + load * 0.6, seconds, 0.06), 0, 120);
 
+            // ---- 高区二次加压：从低区出水总管取水打到屋顶水箱 ----
+            // 屋顶水箱液位自动控制（低启高停），避免高区断水
+            if (!pump4 && highValve && _tank4 < 0.95 && _outletPressure > 1.3)
+            {
+                _registers[RegisterMap.CmdPump4] = 1;
+                pump4 = true;
+            }
+            else if (pump4 && _tank4 > 2.62)
+            {
+                _registers[RegisterMap.CmdPump4] = 0;
+                pump4 = false;
+            }
+
+            if (pump4 && _outletPressure < 1.2)
+            {
+                // 母管被抽空，高区泵吸水侧失压，保护停机
+                _registers[RegisterMap.CmdPump4] = 0;
+                _pump4FaultTimer = 6;
+                pump4 = false;
+            }
+
+            double highInflow = pump4 ? HighZoneFlow : 0;
+            double highOutflow = highValve ? 21.0 : 0;      // 高区用户用水量（宿舍热水/高位供水）
+            if (highInflow > 0 && _tank4 > RoofTankFull) highInflow = 0;   // 屋顶水箱满管停泵（浮球阀关断）
+            _tank4 = Math.Clamp(_tank4 + (highInflow * FillFactor(_tank4) / 3.0 - highOutflow * DrainFactor(_tank4)) * 0.0016 * seconds, 0, RoofTankFull);
+
+            double targetHigh = 1.62
+                                + (pump4 ? 2.30 : 0)
+                                + _tank4 * 0.26
+                                + surge * 0.16
+                                - (_cutoffRemaining > 0 ? 0.85 : 0);
+            var highFollow = targetHigh > _highZonePressure ? 1.25 : 0.40;
+            _highZonePressure += (targetHigh - _highZonePressure) * Math.Min(1, highFollow * seconds);
+            _highZonePressure = Math.Clamp(_highZonePressure + Noise(0.02), 0, 9.99);
+
+            // ---- 消防贮水：平时微量补水保压，火警时大流量取水 ----
+            if (pump5 && _tank5 < 0.6)
+            {
+                _registers[RegisterMap.CmdPump5] = 0;
+                _pump5FaultTimer = 8;
+                pump5 = false;
+            }
+
+            double fireInflow = _tank5 < FireTankFull ? 3.2 : 0;              // 稳压补水管
+            double fireOutflow = pump5 && fireValve ? FireFlow : 0;
+            _tank5 = Math.Clamp(_tank5 + (fireInflow * FillFactor(_tank5) / 6.0 - fireOutflow * DrainFactor(_tank5)) * 0.0016 * seconds, 0, FireTankFull);
+
             if (pump1) _pump1Hours += seconds / 3600.0;
             if (pump2) _pump2Hours += seconds / 3600.0;
             if (pump3) _pump3Hours += seconds / 3600.0;
+            if (pump4) _pump4Hours += seconds / 3600.0;
+            if (pump5) _pump5Hours += seconds / 3600.0;
 
             PushToRegisters(circ1, circ2, circ3);
         }
@@ -289,6 +368,11 @@ public sealed class PumpStationSimulator
         SetScaled(RegisterMap.Tank3Pressure, 0.48 + _tank3 * 0.64);
         SetScaled(RegisterMap.ManifoldPressure, _manifoldPressure);
         SetScaled(RegisterMap.FlowRate, _flow);
+        SetScaled(RegisterMap.Tank4Level, _tank4);
+        SetScaled(RegisterMap.Tank4Pressure, 0.60 + _tank4 * 0.72);
+        SetScaled(RegisterMap.Tank5Level, _tank5);
+        SetScaled(RegisterMap.Tank5Pressure, 0.42 + _tank5 * 0.58);
+        SetScaled(RegisterMap.HighZonePressure, _highZonePressure);
 
         SetState(RegisterMap.Pump1State, RegisterMap.CmdPump1);
         SetState(RegisterMap.Pump2State, RegisterMap.CmdPump2);
@@ -298,10 +382,16 @@ public sealed class PumpStationSimulator
         SetState(RegisterMap.CircPump3State, RegisterMap.CmdCircPump3);
         SetState(RegisterMap.InletValveState, RegisterMap.CmdInletValve);
         SetState(RegisterMap.OutletValveState, RegisterMap.CmdOutletValve);
+        SetState(RegisterMap.Pump4State, RegisterMap.CmdPump4);
+        SetState(RegisterMap.Pump5State, RegisterMap.CmdPump5);
+        _registers[RegisterMap.CmdHighValve] = (ushort)(_registers[RegisterMap.CmdHighValve] == 1 ? 1 : 0);
+        _registers[RegisterMap.CmdFireValve] = (ushort)(_registers[RegisterMap.CmdFireValve] == 1 ? 1 : 0);
 
         _registers[RegisterMap.Pump1Hours] = (ushort)Math.Min(65535, _pump1Hours);
         _registers[RegisterMap.Pump2Hours] = (ushort)Math.Min(65535, _pump2Hours);
         _registers[RegisterMap.Pump3Hours] = (ushort)Math.Min(65535, _pump3Hours);
+        _registers[RegisterMap.Pump4Hours] = (ushort)Math.Min(65535, _pump4Hours);
+        _registers[RegisterMap.Pump5Hours] = (ushort)Math.Min(65535, _pump5Hours);
 
         _registers[RegisterMap.SurgeFlag] = (ushort)(_surgeRemaining > 0 ? 1 : 0);
     }
@@ -333,4 +423,8 @@ public sealed class PumpStationSimulator
     private double Walk(double current, double target, double seconds, double noise)
         => current + (target - current) * Math.Min(1, 0.08 * seconds) + Noise(noise * seconds);
 }
+
+
+
+
 

@@ -36,6 +36,17 @@ public static class RegisterMap
     public const ushort SurgeFlag = 29;         // 1 = 水锤冲击中
     public const ushort Pump3Hours = 33;
 
+    // ---------- v4：高区 + 消防两个分区 ----------
+    public const ushort Tank4Level = 34;        // 4#高区水箱 0.01 m
+    public const ushort Tank4Pressure = 35;     // 0.01 bar
+    public const ushort Tank5Level = 36;        // 5#消防水箱 0.01 m
+    public const ushort Tank5Pressure = 37;     // 0.01 bar
+    public const ushort Pump4State = 38;        // 4#高区加压泵
+    public const ushort Pump4Hours = 39;
+    public const ushort Pump5State = 40;        // 5#消防泵
+    public const ushort Pump5Hours = 41;
+    public const ushort HighZonePressure = 42;  // 高区管网压力 0.01 bar
+
     // ---------- 控制命令区（上位机写入，PLC 回读执行结果） ----------
     public const ushort CmdPump1 = 20;
     public const ushort CmdPump2 = 21;
@@ -46,11 +57,15 @@ public static class RegisterMap
     public const ushort CmdPump3 = 30;
     public const ushort CmdCircPump3 = 31;
     public const ushort CmdReliefValve = 32;    // 泄压阀：水锤时手动泄压
+    public const ushort CmdPump4 = 43;          // 4#高区加压泵
+    public const ushort CmdPump5 = 44;          // 5#消防泵
+    public const ushort CmdHighValve = 45;      // 高区出水阀
+    public const ushort CmdFireValve = 46;      // 消防出水阀
 
     /// <summary>一次轮询读取的寄存器块，地址必须连续。</summary>
     public const ushort BlockStart = 0;
 
-    public const ushort BlockCount = 34;
+    public const ushort BlockCount = 47;
 
     public const int PumpStopped = 0;
     public const int PumpRunning = 1;

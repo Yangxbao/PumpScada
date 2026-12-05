@@ -27,6 +27,57 @@ public class SimulatorTests
     }
 
     [Fact]
+    public void Simulator_Exposes_HighZone_And_Fire_Tanks()
+    {
+        var sim = new PumpStationSimulator();
+
+        Assert.True(Read(sim, RegisterMap.Tank4Level) > 0, "4#屋顶水箱应有初始液位");
+        Assert.True(Read(sim, RegisterMap.Tank5Level) > 0, "5#消防水箱应有初始液位");
+        Assert.True(Read(sim, RegisterMap.HighZonePressure) > 1.0, "高区管网应有静压");
+    }
+
+    [Fact]
+    public void FirePump_Trips_When_FireTank_Drops_Below_Suction()
+    {
+        var sim = new PumpStationSimulator();
+
+        // 打开消防阀并启动消防泵，大流量把水箱抽到吸水口以下
+        sim.Registers[RegisterMap.CmdFireValve] = 1;
+        sim.Registers[RegisterMap.CmdPump5] = 1;
+        Run(sim, 40, 1.0);
+
+        Assert.Equal(RegisterMap.PumpStopped, sim.Registers[RegisterMap.CmdPump5]);
+        Assert.True(Read(sim, RegisterMap.Tank5Level) < 0.65);
+    }
+
+    [Fact]
+    public void HighZonePump_Raises_HighZone_Pressure()
+    {
+        var sim = new PumpStationSimulator();
+        Run(sim, 5);
+        var idle = Read(sim, RegisterMap.HighZonePressure);
+
+        sim.Registers[RegisterMap.CmdPump4] = 1;
+        Run(sim, 6);
+
+        Assert.Equal(RegisterMap.PumpRunning, sim.Registers[RegisterMap.Pump4State]);
+        Assert.True(Read(sim, RegisterMap.HighZonePressure) > idle + 0.8,
+            $"4#高区泵启动后高区压力应上升：停机 {idle:F2} bar");
+    }
+    [Fact]
+    public void Surge_Pushes_HighZone_Pressure_Up_Too()
+    {
+        var sim = new PumpStationSimulator();
+        Run(sim, 6);
+
+        var baseline = Read(sim, RegisterMap.HighZonePressure);
+        sim.TriggerSurge(3.0, 8);
+        Run(sim, 2);
+
+        Assert.True(Read(sim, RegisterMap.HighZonePressure) > baseline,
+            $"高区压力应随水锤上升：基准 {baseline:F2} bar");
+    }
+    [Fact]
     public void Surge_Raises_Outlet_Pressure_And_Sets_Flag()
     {
         var sim = new PumpStationSimulator();
@@ -79,3 +130,6 @@ public class SimulatorTests
         Assert.Equal(RegisterMap.PumpFault, sim.Registers[RegisterMap.CircPump3State]);
     }
 }
+
+
+

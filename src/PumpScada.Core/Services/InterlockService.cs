@@ -82,6 +82,43 @@ public sealed class InterlockService
             return InterlockResult.Ok();
         }
 
+        // 4# 高区泵：母管要有压、屋顶水箱不能满、高区阀要开
+        if (deviceKey.Equals("Pump4", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Value("Outlet.Pressure") < 1.2)
+            {
+                return InterlockResult.Deny("出水母管压力不足，高区泵会抽空");
+            }
+
+            if (Value("Tank4.Level") > HighTankLevel)
+            {
+                return InterlockResult.Deny("4#高区水箱已满，禁止继续补水");
+            }
+
+            if (Value("HighValve.State") < 0.5)
+            {
+                return InterlockResult.Deny("高区阀未打开，启动高区泵会憋压");
+            }
+
+            return InterlockResult.Ok();
+        }
+
+        // 5# 消防泵：消防水位必须高于吸水口，否则泵会空转烧机封
+        if (deviceKey.Equals("Pump5", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Value("Tank5.Level") < 0.6)
+            {
+                return InterlockResult.Deny($"消防水箱液位 {Value("Tank5.Level"):F2} m 低于 0.60 m，消防泵禁止启动");
+            }
+
+            if (Value("FireValve.State") < 0.5)
+            {
+                return InterlockResult.Deny("消防阀未打开，启动消防泵无处排水");
+            }
+
+            return InterlockResult.Ok();
+        }
+
         if (deviceKey == "OutletValve")
         {
             // 允许关阀，但要在审计里留痕；这里不拦，避免操作员无法紧急隔离
@@ -91,3 +128,4 @@ public sealed class InterlockService
         return InterlockResult.Ok();
     }
 }
+

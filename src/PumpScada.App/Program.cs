@@ -136,8 +136,12 @@ internal static class Program
             ("CircPump1", "1#循环泵", "CircPump1.State"),
             ("CircPump2", "2#循环泵", "CircPump2.State"),
             ("CircPump3", "3#循环泵", "CircPump3.State"),
+            ("Pump4", "4#高区泵", "Pump4.State"),
+            ("Pump5", "5#消防泵", "Pump5.State"),
             ("InletValve", "进水阀", "InletValve.State"),
-            ("OutletValve", "出水阀", "OutletValve.State")
+            ("OutletValve", "低区出水阀", "OutletValve.State"),
+            ("HighValve", "高区阀", "HighValve.State"),
+            ("FireValve", "消防阀", "FireValve.State")
         };
 
         return definitions
@@ -154,3 +158,4 @@ internal static class Program
             MessageBoxIcon.Error);
     }
 }
+

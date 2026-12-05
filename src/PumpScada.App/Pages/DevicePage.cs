@@ -17,8 +17,12 @@ public sealed class DevicePage : UserControl
         ["CircPump1"] = Core.Models.RegisterMap.CmdCircPump1,
         ["CircPump2"] = Core.Models.RegisterMap.CmdCircPump2,
         ["CircPump3"] = Core.Models.RegisterMap.CmdCircPump3,
+        ["Pump4"] = Core.Models.RegisterMap.CmdPump4,
+        ["Pump5"] = Core.Models.RegisterMap.CmdPump5,
         ["InletValve"] = Core.Models.RegisterMap.CmdInletValve,
-        ["OutletValve"] = Core.Models.RegisterMap.CmdOutletValve
+        ["OutletValve"] = Core.Models.RegisterMap.CmdOutletValve,
+        ["HighValve"] = Core.Models.RegisterMap.CmdHighValve,
+        ["FireValve"] = Core.Models.RegisterMap.CmdFireValve
     };
 
     private readonly AppRuntime _runtime;
@@ -183,4 +187,5 @@ public sealed class DevicePage : UserControl
         base.Dispose(disposing);
     }
 }
+
 

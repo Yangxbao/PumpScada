@@ -1,6 +1,6 @@
 {
   "blockStart": 0,
-  "blockCount": 34,
+  "blockCount": 47,
   "tags": [
     {
       "id": "Inlet.Pressure",
@@ -333,6 +333,153 @@
       "min": 0,
       "max": 65535,
       "alarmEnabled": false
+    },
+    {
+      "id": "Tank4.Level",
+      "name": "4#高区水箱液位",
+      "unit": "m",
+      "address": 34,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 3,
+      "alarmEnabled": true,
+      "low": 0.4,
+      "lowLow": 0.2,
+      "high": 2.75,
+      "highHigh": 2.92,
+      "deadband": 0.03
+    },
+    {
+      "id": "Tank4.Pressure",
+      "name": "4#高区水箱压力",
+      "unit": "bar",
+      "address": 35,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 5,
+      "alarmEnabled": true,
+      "high": 4.0,
+      "deadband": 0.05
+    },
+    {
+      "id": "Tank5.Level",
+      "name": "5#消防水箱液位",
+      "unit": "m",
+      "address": 36,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 3,
+      "alarmEnabled": true,
+      "low": 1.8,
+      "lowLow": 0.8,
+      "high": 2.9,
+      "highHigh": 2.98,
+      "deadband": 0.02
+    },
+    {
+      "id": "Tank5.Pressure",
+      "name": "5#消防水箱压力",
+      "unit": "bar",
+      "address": 37,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 5,
+      "alarmEnabled": true,
+      "high": 4.2,
+      "deadband": 0.05
+    },
+    {
+      "id": "Pump4.State",
+      "name": "4#高区泵",
+      "unit": "",
+      "address": 38,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 2,
+      "alarmEnabled": false,
+      "states": { "0": "停止", "1": "运行", "2": "故障" }
+    },
+    {
+      "id": "Pump4.Hours",
+      "name": "4#泵累计运行",
+      "unit": "h",
+      "address": 39,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 65535,
+      "alarmEnabled": false
+    },
+    {
+      "id": "Pump5.State",
+      "name": "5#消防泵",
+      "unit": "",
+      "address": 40,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 2,
+      "alarmEnabled": false,
+      "states": { "0": "停止", "1": "运行", "2": "故障" }
+    },
+    {
+      "id": "Pump5.Hours",
+      "name": "5#泵累计运行",
+      "unit": "h",
+      "address": 41,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 65535,
+      "alarmEnabled": false
+    },
+    {
+      "id": "HighValve.State",
+      "name": "高区阀",
+      "unit": "",
+      "address": 45,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 1,
+      "alarmEnabled": false,
+      "states": { "0": "关闭", "1": "打开" }
+    },
+    {
+      "id": "FireValve.State",
+      "name": "消防阀",
+      "unit": "",
+      "address": 46,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 1,
+      "alarmEnabled": false,
+      "states": { "0": "关闭", "1": "打开" }
+    },
+    {
+      "id": "HighZone.Pressure",
+      "name": "高区管网压力",
+      "unit": "bar",
+      "address": 42,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 10,
+      "alarmEnabled": true,
+      "low": 1.6,
+      "lowLow": 0.9,
+      "high": 5.6,
+      "highHigh": 6.2,
+      "deadband": 0.08
     }
   ]
 }
+
+
+

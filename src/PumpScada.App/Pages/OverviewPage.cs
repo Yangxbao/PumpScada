@@ -14,6 +14,7 @@ public sealed class OverviewPage : UserControl
 
     private readonly AnalogGauge _inletGauge = new() { Caption = "进水压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 6 };
     private readonly AnalogGauge _outletGauge = new() { Caption = "出水压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 4.6 };
+    private readonly AnalogGauge _highGauge = new() { Caption = "高区压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 5.6 };
     private readonly ProcessFlowPanel _process = new();
 
     private readonly LedLamp _plcLamp = new();
@@ -100,24 +101,26 @@ public sealed class OverviewPage : UserControl
     private PanelCard BuildPressureCard()
     {
         var card = Card("压力 / 温度", "实时趋势");
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Color.Transparent };
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.Transparent };
+        for (var i = 0; i < 3; i++) table.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 3f));
 
         _inletGauge.Dock = DockStyle.Fill;
         _outletGauge.Dock = DockStyle.Fill;
+        _highGauge.Dock = DockStyle.Fill;
         _inletGauge.Margin = new Padding(0);
         _outletGauge.Margin = new Padding(0);
+        _highGauge.Margin = new Padding(0);
 
         table.Controls.Add(_inletGauge, 0, 0);
         table.Controls.Add(_outletGauge, 0, 1);
+        table.Controls.Add(_highGauge, 0, 2);
         card.Controls.Add(table);
         return card;
     }
 
     private PanelCard BuildProcessCard()
     {
-        var card = Card("工艺流程", "3 台进水泵 / 3 座水箱 / 3 台循环泵 / 稳压罐");
+        var card = Card("工艺流程", "低区 3 泵 3 罐 / 高区屋顶水箱 / 消防贮水");
 
         _process.Dock = DockStyle.Fill;
         _process.Margin = new Padding(0);
@@ -128,9 +131,13 @@ public sealed class OverviewPage : UserControl
         _process.Circ1.CommandRequested += (_, _) => TogglePump(_process.Circ1, "CircPump1.State", RegisterMap.CmdCircPump1, "1#循环泵");
         _process.Circ2.CommandRequested += (_, _) => TogglePump(_process.Circ2, "CircPump2.State", RegisterMap.CmdCircPump2, "2#循环泵");
         _process.Circ3.CommandRequested += (_, _) => TogglePump(_process.Circ3, "CircPump3.State", RegisterMap.CmdCircPump3, "3#循环泵");
+        _process.Pump4.CommandRequested += (_, _) => TogglePump(_process.Pump4, "Pump4.State", RegisterMap.CmdPump4, "4#高区泵");
+        _process.Pump5.CommandRequested += (_, _) => TogglePump(_process.Pump5, "Pump5.State", RegisterMap.CmdPump5, "5#消防泵");
 
         _process.InletValve.CommandRequested += (_, _) => ToggleValve(_process.InletValve, "InletValve.State", RegisterMap.CmdInletValve, "进水阀");
-        _process.OutletValve.CommandRequested += (_, _) => ToggleValve(_process.OutletValve, "OutletValve.State", RegisterMap.CmdOutletValve, "出水阀");
+        _process.OutletValve.CommandRequested += (_, _) => ToggleValve(_process.OutletValve, "OutletValve.State", RegisterMap.CmdOutletValve, "低区出水阀");
+        _process.HighZoneValve.CommandRequested += (_, _) => ToggleValve(_process.HighZoneValve, "HighValve.State", RegisterMap.CmdHighValve, "高区阀");
+        _process.FireValve.CommandRequested += (_, _) => ToggleValve(_process.FireValve, "FireValve.State", RegisterMap.CmdFireValve, "消防阀");
 
         card.Controls.Add(_process);
         return card;
@@ -279,8 +286,10 @@ public sealed class OverviewPage : UserControl
             ("Tank1.Level", "1#水箱液位"),
             ("Tank2.Level", "2#水箱液位"),
             ("Tank3.Level", "3#水箱液位"),
-            ("Flow.Rate", "瞬时流量"),
+            ("Tank4.Level", "4#高区液位"),
+            ("Tank5.Level", "5#消防液位"),
             ("Outlet.Pressure", "出口压力"),
+            ("HighZone.Pressure", "高区压力"),
             ("Manifold.Pressure", "稳压罐压力"),
             ("Surge.Flag", "水锤状态")
         };
@@ -363,8 +372,12 @@ public sealed class OverviewPage : UserControl
         _process.Circ1.CommandEnabled = enabled;
         _process.Circ2.CommandEnabled = enabled;
         _process.Circ3.CommandEnabled = enabled;
+        _process.Pump4.CommandEnabled = enabled;
+        _process.Pump5.CommandEnabled = enabled;
         _process.InletValve.CommandEnabled = enabled;
         _process.OutletValve.CommandEnabled = enabled;
+        _process.HighZoneValve.CommandEnabled = enabled;
+        _process.FireValve.CommandEnabled = enabled;
     }
 
     private async void TogglePump(PumpView view, string stateTag, ushort commandAddress, string name)
@@ -400,6 +413,7 @@ public sealed class OverviewPage : UserControl
 
         _inletGauge.Value = Get("Inlet.Pressure");
         _outletGauge.Value = Get("Outlet.Pressure");
+        _highGauge.Value = Get("HighZone.Pressure");
 
         for (var i = 0; i < _bottomGauges.Length; i++)
         {
@@ -409,6 +423,8 @@ public sealed class OverviewPage : UserControl
         _process.Tank1.Value = Get("Tank1.Level");
         _process.Tank2.Value = Get("Tank2.Level");
         _process.Tank3.Value = Get("Tank3.Level");
+        _process.Tank4.Value = Get("Tank4.Level");
+        _process.Tank5.Value = Get("Tank5.Level");
 
         _process.Pump1.State = ToPumpState(Get("Pump1.State"));
         _process.Pump2.State = ToPumpState(Get("Pump2.State"));
@@ -416,9 +432,13 @@ public sealed class OverviewPage : UserControl
         _process.Circ1.State = ToPumpState(Get("CircPump1.State"));
         _process.Circ2.State = ToPumpState(Get("CircPump2.State"));
         _process.Circ3.State = ToPumpState(Get("CircPump3.State"));
+        _process.Pump4.State = ToPumpState(Get("Pump4.State"));
+        _process.Pump5.State = ToPumpState(Get("Pump5.State"));
 
         _process.InletValve.IsOpen = Get("InletValve.State") >= 0.5;
         _process.OutletValve.IsOpen = Get("OutletValve.State") >= 0.5;
+        _process.HighZoneValve.IsOpen = Get("HighValve.State") >= 0.5;
+        _process.FireValve.IsOpen = Get("FireValve.State") >= 0.5;
         _process.FlowText = $"瞬时流量 {Get("Flow.Rate"):F1} m³/h";
         _process.ManifoldText = $"{Get("Manifold.Pressure"):F2} bar";
 
@@ -447,7 +467,8 @@ public sealed class OverviewPage : UserControl
         var anyRunning = _process.Pump1.State == PumpState.Running || _process.Pump2.State == PumpState.Running ||
                          _process.Pump3.State == PumpState.Running ||
                          _process.Circ1.State == PumpState.Running || _process.Circ2.State == PumpState.Running ||
-                         _process.Circ3.State == PumpState.Running;
+                         _process.Circ3.State == PumpState.Running ||
+                         _process.Pump4.State == PumpState.Running || _process.Pump5.State == PumpState.Running;
 
         _plcLamp.On = e.Connected;
         _plcText.Text = e.Connected ? $"PLC 连接状态 · 正常 ({e.LatencyMs:F0}ms)" : "PLC 连接状态 · 断开";
@@ -509,4 +530,6 @@ public sealed class OverviewPage : UserControl
         base.Dispose(disposing);
     }
 }
+
+
 
