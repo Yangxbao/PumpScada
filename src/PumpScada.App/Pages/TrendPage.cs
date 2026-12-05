@@ -133,9 +133,9 @@ public sealed class TrendPage : UserControl
         foreach (var tag in _runtime.Catalog.Tags.Where(t => !t.IsState))
         {
             var color = Palette[index++ % Palette.Length];
-            var series = _chart.AddSeries($"{tag.Name}({tag.Unit})", color, visible: index <= 3);
+            var series = _chart.AddSeries($"{tag.Name}({tag.Unit})", color, visible: index <= 2);
 
-            series.Visible = index <= 3;
+            series.Visible = index <= 2;
             _seriesMap[tag.Id] = series;
             _tagList.Items.Add(new TagItem(tag.Id, tag.Name, series), series.Visible);
         }
@@ -181,7 +181,18 @@ public sealed class TrendPage : UserControl
         _chart.RefreshChart();
     }
 
-    private void OnLoadHistoryClick(object? sender, EventArgs e)
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+
+        // 页面隐藏时控件没有句柄，实时点收不进来；
+        // 一显出来就先从 SQLite 补一段历史，曲线不会是空的。
+        if (Visible) LoadHistory();
+    }
+
+    private void OnLoadHistoryClick(object? sender, EventArgs e) => LoadHistory();
+
+    private void LoadHistory()
     {
         var to = DateTime.Now;
         var from = to - _chart.Window;
@@ -251,4 +262,6 @@ public sealed class TrendPage : UserControl
         public override string ToString() => Name;
     }
 }
+
+
 

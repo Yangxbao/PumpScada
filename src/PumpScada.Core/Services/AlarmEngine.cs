@@ -11,6 +11,7 @@ public sealed class AlarmEngine
 {
     private readonly TagCatalog _catalog;
     private readonly Dictionary<string, TagState> _states = new();
+    private readonly Dictionary<string, DateTime> _shelved = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<AlarmRecord> _active = new();
     private readonly object _sync = new();
 
@@ -26,6 +27,90 @@ public sealed class AlarmEngine
     public event EventHandler<AlarmRecord>? AlarmRaised;
 
     public event EventHandler<AlarmRecord>? AlarmCleared;
+
+    public event EventHandler<AlarmRecord>? AlarmAcknowledged;
+
+    /// <summary>确认报警。真实 DCS 里确认只表示"人看到了"，不代表故障消失。</summary>
+    public bool Acknowledge(AlarmRecord record, string user)
+    {
+        lock (_sync)
+        {
+            var target = _active.FirstOrDefault(r => ReferenceEquals(r, record))
+                         ?? _active.FirstOrDefault(r => r.DbId > 0 && r.DbId == record.DbId)
+                         ?? record;
+
+            if (target.IsAcknowledged) return false;
+
+            target.AckAt = DateTime.Now;
+            target.AckUser = user;
+            AlarmAcknowledged?.Invoke(this, target);
+            return true;
+        }
+    }
+
+    /// <summary>一键确认全部活动报警，返回确认条数。</summary>
+    public int AcknowledgeAll(string user)
+    {
+        var count = 0;
+        foreach (var record in ActiveAlarms)
+        {
+            if (Acknowledge(record, user)) count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// 报警抑制：检修期间某个点位会反复报警，先屏蔽一段时间，
+    /// 到期自动恢复，避免"报警泛滥"淹没真正的问题。
+    /// </summary>
+    public void Shelve(string tagId, TimeSpan duration)
+    {
+        lock (_sync)
+        {
+            _shelved[tagId] = DateTime.Now.Add(duration);
+        }
+    }
+
+    public void Unshelve(string tagId)
+    {
+        lock (_sync)
+        {
+            _shelved.Remove(tagId);
+        }
+    }
+
+    public bool IsShelved(string tagId)
+    {
+        lock (_sync)
+        {
+            return _shelved.TryGetValue(tagId, out var until) && until > DateTime.Now;
+        }
+    }
+
+    public IReadOnlyList<string> ShelvedTags
+    {
+        get
+        {
+            lock (_sync)
+            {
+                var now = DateTime.Now;
+                return _shelved.Where(p => p.Value > now).Select(p => p.Key).ToList();
+            }
+        }
+    }
+
+    /// <summary>报警统计：按级别计数 + 未确认数量，用于首页 KPI 和班报。</summary>
+    public (int Active, int Unacknowledged, int Critical, int High, int Low) GetStatistics()
+    {
+        var alarms = ActiveAlarms;
+        return (
+            alarms.Count,
+            alarms.Count(a => !a.IsAcknowledged),
+            alarms.Count(a => a.Level == AlarmLevel.Critical),
+            alarms.Count(a => a.Level == AlarmLevel.High),
+            alarms.Count(a => a.Level == AlarmLevel.Low));
+    }
 
     public IReadOnlyList<AlarmRecord> ActiveAlarms
     {
@@ -43,6 +128,9 @@ public sealed class AlarmEngine
         foreach (var (tagId, state) in _states)
         {
             if (!values.TryGetValue(tagId, out var value)) continue;
+
+            // 被抑制的点位直接跳过判断，屏蔽期内的报警不产生也不参与恢复
+            if (IsShelved(tagId)) continue;
 
             var tag = _catalog[tagId];
             var candidate = Classify(tag, value, out var threshold, out var highSide);

@@ -7,7 +7,7 @@ namespace PumpScada.Core.Services;
 /// 历史数据仓库（SQLite 单文件，免安装）。
 /// 生产环境把连接串换成 SQL Server 即可，SQL 基本不用改。
 /// </summary>
-public sealed class HistoryRepository : IDisposable
+public sealed partial class HistoryRepository : IDisposable
 {
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
@@ -40,6 +40,34 @@ public sealed class HistoryRepository : IDisposable
         Execute("CREATE INDEX IF NOT EXISTS IX_Sample_Tag_Ts ON Sample(TagId, Ts);");
         Execute("CREATE TABLE IF NOT EXISTS Alarm (Id INTEGER PRIMARY KEY AUTOINCREMENT, Ts TEXT NOT NULL, ClearedTs TEXT NULL, TagId TEXT NOT NULL, TagName TEXT NOT NULL, Level INTEGER NOT NULL, Message TEXT NOT NULL, Value REAL NOT NULL);");
         Execute("CREATE INDEX IF NOT EXISTS IX_Alarm_Ts ON Alarm(Ts);");
+
+        // 老库升级：早期版本没有确认字段，用 ALTER 补上，避免用户升级后要删库。
+        EnsureColumn("Alarm", "AckTs", "TEXT NULL");
+        EnsureColumn("Alarm", "AckUser", "TEXT NULL");
+
+        InitializeOperations();
+    }
+
+    private void EnsureColumn(string table, string column, string definition)
+    {
+        using var command = _connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info({table});";
+        using var reader = command.ExecuteReader();
+        var exists = false;
+        while (reader.Read())
+        {
+            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+            {
+                exists = true;
+                break;
+            }
+        }
+
+        reader.Close();
+        if (!exists)
+        {
+            Execute($"ALTER TABLE {table} ADD COLUMN {column} {definition};");
+        }
     }
 
     public void InsertSamples(IEnumerable<(string TagId, DateTime Timestamp, double Value)> samples)
@@ -137,7 +165,7 @@ public sealed class HistoryRepository : IDisposable
         lock (_sync)
         {
             using var command = _connection.CreateCommand();
-            command.CommandText = @"SELECT Id, Ts, ClearedTs, TagId, TagName, Level, Message, Value
+            command.CommandText = @"SELECT Id, Ts, ClearedTs, TagId, TagName, Level, Message, Value, AckTs, AckUser
                                     FROM Alarm WHERE Ts >= $from AND Ts <= $to
                                     ORDER BY Id DESC LIMIT $limit;";
             command.Parameters.AddWithValue("$from", from.ToString(TimeFormat));
@@ -156,8 +184,14 @@ public sealed class HistoryRepository : IDisposable
                     Level = (AlarmLevel)reader.GetInt32(5),
                     Message = reader.GetString(6),
                     Value = reader.GetDouble(7),
-                    IsActive = reader.IsDBNull(2)
+                    IsActive = reader.IsDBNull(2),
+                    AckUser = reader.IsDBNull(9) ? string.Empty : reader.GetString(9)
                 };
+
+                if (!reader.IsDBNull(8) && DateTime.TryParse(reader.GetString(8), out var ack))
+                {
+                    record.AckAt = ack;
+                }
 
                 if (!reader.IsDBNull(2) && DateTime.TryParse(reader.GetString(2), out var cleared))
                 {
@@ -212,3 +246,5 @@ public sealed class HistoryRepository : IDisposable
         }
     }
 }
+
+

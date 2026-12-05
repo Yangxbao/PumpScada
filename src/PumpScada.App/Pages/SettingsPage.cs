@@ -223,6 +223,14 @@ public sealed class SettingsPage : UserControl
 
     private void OnSaveThresholdsClick(object? sender, EventArgs e)
     {
+        // 改阈值属于工艺参数变更，必须工程师及以上，并且留审计
+        if (!_runtime.Users.Can(Permission.EditTagConfig))
+        {
+            MessageBox.Show(this, "修改报警阈值需要工程师及以上权限，请用 engineer / admin 账号登录。",
+                "权限不足", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         _thresholdGrid.EndEdit();
 
         foreach (DataGridViewRow row in _thresholdGrid.Rows)
@@ -237,6 +245,7 @@ public sealed class SettingsPage : UserControl
         }
 
         _runtime.Catalog.Save(Path.Combine(_runtime.BaseDirectory, "tags.json"));
+        _runtime.Audit.Write(AuditCategory.Config, "修改报警阈值", $"共 {_thresholdGrid.Rows.Count} 个点位写回 tags.json");
         _runtime.AddLog("[设置] 报警阈值已保存到 tags.json");
         MessageBox.Show(this, "阈值已保存，下一次采集立即生效。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

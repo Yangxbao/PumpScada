@@ -286,14 +286,14 @@ public sealed class OverviewPage : UserControl
         var target = !running;
         var text = view.State == PumpState.Fault ? $"{name} 复位" : $"{name} {(target ? "启动" : "停止")}";
 
-        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, text);
+        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, text, stateTag.Replace(".State", "").Replace(".", ""));
         if (!ok) MessageBox.Show(this, message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async void ToggleValve(ValveView view, string stateTag, ushort commandAddress, string name)
     {
         var target = !view.IsOpen;
-        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, $"{name} {(target ? "打开" : "关闭")}");
+        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, $"{name} {(target ? "打开" : "关闭")}", stateTag.Replace(".State", "").Replace(".", ""));
         if (!ok) MessageBox.Show(this, message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -397,5 +397,6 @@ public sealed class OverviewPage : UserControl
         base.Dispose(disposing);
     }
 }
+
 
 

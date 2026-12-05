@@ -116,3 +116,72 @@ CREATE TABLE Alarm  (Id INTEGER PRIMARY KEY, Ts TEXT, ClearedTs TEXT, TagId TEXT
 | `ProcessFlowPanel` | 相对坐标摆图元，`Pen.DashOffset` 递减实现"流动"效果 |
 
 所有控件都开了 `OptimizedDoubleBuffer | AllPaintingInWmPaint | UserPaint`，避免闪烁。
+
+---
+
+## 九、v2 新增分层（权限 / 联锁 / 台账 / 班报）
+
+v2 在原"采集—报警—归档"主链路上补了四个服务，职责边界如下：
+
+| 服务 | 职责 | 关键约束 |
+| --- | --- | --- |
+| `UserService` | 账号、角色、PBKDF2 校验 | 明文密码不落库；首次启动种入 4 个演示账号 |
+| `AuditService` | 写审计流水（登录/操作/配置/报警） | 只追加；写失败不阻断生产流程 |
+| `InterlockService` | 工艺联锁规则 | 只拦"启动"；停泵永远允许（保证能紧急隔离） |
+| `ControlService` | 统一控制通道 | 权限 → 联锁 → 下发 → 审计，四步缺一不可 |
+| `DeviceRegistry` | 设备台账积分 | 按真实时间差累加，30s 落库，重启不丢 |
+| `ShiftStatisticsService` | 班次水量/电耗 | 流量对时间积分，换班自动结班 |
+
+### 控制链路时序
+
+```mermaid
+sequenceDiagram
+    participant UI as 界面按钮
+    participant C as ControlService
+    participant U as UserService
+    participant I as InterlockService
+    participant D as DataAcquisitionService
+    participant A as AuditService
+
+    UI->>C: SetDeviceAsync(设备, 启动)
+    C->>U: Can(OperateDevice)?
+    alt 权限不足
+        U-->>C: false
+        C->>A: 写审计（失败）
+        C-->>UI: 拒绝原因
+    else 有权限
+        C->>I: Check(设备, 快照)
+        alt 联锁不满足
+            I-->>C: Deny(原因)
+            C->>A: 写审计（联锁拒绝）
+            C-->>UI: 弹窗提示
+        else 通过
+            C->>D: WriteCommandAsync
+            C->>A: 写审计（成功）
+            C-->>UI: 指令已下发
+        end
+    end
+```
+
+### 报警状态机
+
+```
+正常 ──越限──> 活动·未确认 ──确认──> 活动·已确认
+                    │                    │
+                    └──────恢复──────────┴──> 已恢复（未确认 / 已确认）
+```
+
+`Shelve(tag, duration)` 在状态机之外生效：屏蔽期内该点位不参与判断，也不产生新记录。
+
+### 数据库表
+
+| 表 | 用途 | 索引 |
+| --- | --- | --- |
+| `Sample` | 时序采样（TagId, Ts, Value） | `IX_Sample_Tag_Ts` |
+| `Alarm` | 报警记录，含 `AckTs / AckUser` | `IX_Alarm_Ts` |
+| `User` | 账号（哈希 + 盐） | UserName 唯一 |
+| `Audit` | 审计流水 | `IX_Audit_Ts` |
+| `Device` | 设备台账 | Key 主键 |
+| `Shift` | 班次统计 | `IX_Shift_Start` |
+
+老版本库升级通过 `PRAGMA table_info` + `ALTER TABLE` 自动补列，不需要删库。

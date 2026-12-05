@@ -16,6 +16,7 @@ public sealed class MainForm : Form
     private readonly LedLamp _connectionLamp = new();
     private readonly Label _userLabel = UiFactory.Label("未登录", 9f, Theme.TextDim);
     private readonly Label _latencyLabel = UiFactory.Label("周期 -- ms", 8.5f, Theme.TextDim);
+    private readonly Label _alarmLabel = UiFactory.Label("报警 0", 8.5f, Theme.TextDim);
     private readonly Label _readLabel = UiFactory.Label("读次数 0", 8.5f, Theme.TextDim);
     private readonly Label _errorLabel = UiFactory.Label("错误 0", 8.5f, Theme.TextDim);
     private readonly Label _dbLabel = UiFactory.Label("历史库 --", 8.5f, Theme.TextDim);
@@ -79,7 +80,7 @@ public sealed class MainForm : Form
 
         root.Controls.Add(BuildHeader(), 0, 0);
 
-        _nav.SetItems("监控总览", "历史曲线", "报警记录", "参数设置");
+        _nav.SetItems("监控总览", "历史曲线", "报警中心", "设备台账", "班次报表", "账号审计", "参数设置");
         _nav.Dock = DockStyle.Fill;
         _nav.SelectedIndexChanged += (_, _) => ShowPage(_nav.SelectedIndex);
         root.Controls.Add(_nav, 0, 1);
@@ -202,6 +203,8 @@ public sealed class MainForm : Form
         flow.Controls.Add(_errorLabel);
         flow.Controls.Add(UiFactory.Label("│", 8.5f, Color.FromArgb(50, 80, 110)));
         flow.Controls.Add(_dbLabel);
+        flow.Controls.Add(UiFactory.Label("│", 8.5f, Color.FromArgb(50, 80, 110)));
+        flow.Controls.Add(_alarmLabel);
 
         _lastLogLabel.AutoSize = false;
         _lastLogLabel.Dock = DockStyle.Fill;
@@ -220,6 +223,9 @@ public sealed class MainForm : Form
             new OverviewPage(_runtime),
             new TrendPage(_runtime),
             new AlarmPage(_runtime),
+            new DevicePage(_runtime),
+            new ReportPage(_runtime),
+            new UserPage(_runtime),
             new SettingsPage(_runtime)
         };
 
@@ -262,9 +268,9 @@ public sealed class MainForm : Form
 
     private void UpdateLoginUi()
     {
-        _userLabel.Text = _runtime.IsOperator ? $"操作员 {_runtime.OperatorName}" : "未登录";
-        _userLabel.ForeColor = _runtime.IsOperator ? Theme.Running : Theme.TextDim;
-        _loginButton.Text = _runtime.IsOperator ? "注销" : "登录";
+        _userLabel.Text = _runtime.Users.Current is { } user ? $"{user.UserName} · {user.RoleText}" : "未登录";
+        _userLabel.ForeColor = _runtime.Users.IsAuthenticated ? Theme.Running : Theme.TextDim;
+        _loginButton.Text = _runtime.Users.IsAuthenticated ? "注销" : "登录";
 
         if (_pages.TryGetValue(0, out var page) && page is OverviewPage overview)
         {
@@ -290,6 +296,10 @@ public sealed class MainForm : Form
         _errorLabel.Text = $"错误 {_runtime.Acquisition.ErrorCount}";
         _errorLabel.ForeColor = _runtime.Acquisition.ErrorCount > 0 ? Theme.Warning : Theme.TextDim;
         _dbLabel.Text = $"历史库 {_runtime.History.CountSamples()} 条";
+
+        var stats = _runtime.AlarmEngine.GetStatistics();
+        _alarmLabel.Text = $"活动报警 {stats.Active} · 未确认 {stats.Unacknowledged}";
+        _alarmLabel.ForeColor = stats.Unacknowledged > 0 ? Theme.Critical : (stats.Active > 0 ? Theme.Warning : Theme.TextDim);
     }
 
     private void OnLogAdded(object? sender, string message)
@@ -305,6 +315,7 @@ public sealed class MainForm : Form
         _lastLogLabel.Text = $"{DateTime.Now:HH:mm:ss}  {message}";
     }
 }
+
 
 
 
