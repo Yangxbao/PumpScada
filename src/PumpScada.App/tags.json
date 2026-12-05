@@ -1,6 +1,6 @@
 {
   "blockStart": 0,
-  "blockCount": 30,
+  "blockCount": 34,
   "tags": [
     {
       "id": "Inlet.Pressure",
@@ -30,9 +30,9 @@
       "alarmEnabled": true,
       "low": 2.0,
       "lowLow": 1.2,
-      "high": 5.0,
-      "highHigh": 6.0,
-      "deadband": 0.05
+      "high": 4.6,
+      "highHigh": 5.6,
+      "deadband": 0.08
     },
     {
       "id": "Inlet.Temp1",
@@ -214,11 +214,11 @@
       "scale": 0.1,
       "decimals": 1,
       "min": 0,
-      "max": 200,
+      "max": 250,
       "alarmEnabled": true,
-      "high": 160,
-      "highHigh": 185,
-      "deadband": 1
+      "high": 190,
+      "highHigh": 225,
+      "deadband": 2
     },
     {
       "id": "Pump1.Hours",
@@ -241,7 +241,98 @@
       "min": 0,
       "max": 65535,
       "alarmEnabled": false
+    },
+    {
+      "id": "Tank3.Level",
+      "name": "3#水箱液位",
+      "unit": "m",
+      "address": 18,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 3,
+      "alarmEnabled": true,
+      "low": 0.5,
+      "lowLow": 0.25,
+      "high": 2.75,
+      "highHigh": 2.9,
+      "deadband": 0.03
+    },
+    {
+      "id": "Tank3.Pressure",
+      "name": "3#水箱压力",
+      "unit": "bar",
+      "address": 19,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 5,
+      "alarmEnabled": true,
+      "high": 4.0,
+      "deadband": 0.05
+    },
+    {
+      "id": "Pump3.State",
+      "name": "3#进水泵",
+      "unit": "",
+      "address": 26,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 2,
+      "alarmEnabled": false,
+      "states": { "0": "停止", "1": "运行", "2": "故障" }
+    },
+    {
+      "id": "CircPump3.State",
+      "name": "3#循环泵",
+      "unit": "",
+      "address": 27,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 2,
+      "alarmEnabled": false,
+      "states": { "0": "停止", "1": "运行", "2": "故障" }
+    },
+    {
+      "id": "Manifold.Pressure",
+      "name": "稳压罐压力",
+      "unit": "bar",
+      "address": 28,
+      "scale": 0.01,
+      "decimals": 2,
+      "min": 0,
+      "max": 10,
+      "alarmEnabled": true,
+      "low": 1.8,
+      "lowLow": 1.0,
+      "high": 5.2,
+      "highHigh": 5.8,
+      "deadband": 0.08
+    },
+    {
+      "id": "Surge.Flag",
+      "name": "水锤状态",
+      "unit": "",
+      "address": 29,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 1,
+      "alarmEnabled": false,
+      "states": { "0": "正常", "1": "水锤冲击" }
+    },
+    {
+      "id": "Pump3.Hours",
+      "name": "3#泵累计运行",
+      "unit": "h",
+      "address": 33,
+      "scale": 1,
+      "decimals": 0,
+      "min": 0,
+      "max": 65535,
+      "alarmEnabled": false
     }
   ]
 }
-

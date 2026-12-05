@@ -132,8 +132,10 @@ internal static class Program
         {
             ("Pump1", "1#进水泵", "Pump1.State"),
             ("Pump2", "2#进水泵", "Pump2.State"),
+            ("Pump3", "3#进水泵", "Pump3.State"),
             ("CircPump1", "1#循环泵", "CircPump1.State"),
             ("CircPump2", "2#循环泵", "CircPump2.State"),
+            ("CircPump3", "3#循环泵", "CircPump3.State"),
             ("InletValve", "进水阀", "InletValve.State"),
             ("OutletValve", "出水阀", "OutletValve.State")
         };

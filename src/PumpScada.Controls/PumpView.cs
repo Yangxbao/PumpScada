@@ -178,14 +178,20 @@ public class PumpView : Control
             _ => "已停止"
         };
 
-        var text = string.IsNullOrEmpty(_caption) ? stateText : $"{_caption}  {stateText}";
         var font = Theme.Font(8f, FontStyle.Bold);
-        var size = g.MeasureString(text, font);
+        var stateSize = g.MeasureString(stateText, font);
+        var captionSize = string.IsNullOrEmpty(_caption) ? SizeF.Empty : g.MeasureString(_caption, font);
 
-        using (var brush = new SolidBrush(_state == PumpState.Stopped ? Theme.TextDim : statusColor))
+        using var brush = new SolidBrush(_state == PumpState.Stopped ? Theme.TextDim : statusColor);
+        using var captionBrush = new SolidBrush(Theme.Text);
+
+        // 双行显示：上行为设备名，下行为状态，避免名称+状态拼一行被控件宽度裁掉
+        if (!string.IsNullOrEmpty(_caption))
         {
-            g.DrawString(text, font, brush, (Width - size.Width) / 2f, Height - size.Height - 1);
+            g.DrawString(_caption, font, captionBrush, (Width - captionSize.Width) / 2f, Height - stateSize.Height - captionSize.Height - 1);
         }
+
+        g.DrawString(stateText, font, brush, (Width - stateSize.Width) / 2f, Height - stateSize.Height - 1);
     }
 
     protected override void Dispose(bool disposing)

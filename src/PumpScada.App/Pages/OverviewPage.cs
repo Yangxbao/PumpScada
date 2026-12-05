@@ -5,7 +5,7 @@ using PumpScada.Core.Services;
 namespace PumpScada.App.Pages;
 
 /// <summary>
-/// 监控总览页：仪表 + 工艺流程图 + 系统状态 + 底部仪表条。
+/// 监控总览页：仪表 + 工艺流程图 + 系统状态 + 工况模拟 + 底部仪表条。
 /// 所有数值都来自 Snapshot，不在界面里写死任何工艺数据。
 /// </summary>
 public sealed class OverviewPage : UserControl
@@ -13,7 +13,7 @@ public sealed class OverviewPage : UserControl
     private readonly AppRuntime _runtime;
 
     private readonly AnalogGauge _inletGauge = new() { Caption = "进水压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 6 };
-    private readonly AnalogGauge _outletGauge = new() { Caption = "出水压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 6 };
+    private readonly AnalogGauge _outletGauge = new() { Caption = "出水压力", Unit = "bar", Decimals = 2, Maximum = 10, WarningFrom = 4.6 };
     private readonly ProcessFlowPanel _process = new();
 
     private readonly LedLamp _plcLamp = new();
@@ -22,9 +22,8 @@ public sealed class OverviewPage : UserControl
     private readonly Label _plcText = UiFactory.Label("未连接", 9f, Theme.TextDim);
     private readonly Label _runText = UiFactory.Label("停机", 9f, Theme.TextDim);
     private readonly Label _alarmText = UiFactory.Label("无报警", 9f, Theme.TextDim);
-    private readonly Label _pumpStateText = UiFactory.Label("--", 9f);
-    private readonly Label _flowText = UiFactory.Label("--", 9f);
     private readonly Label _modeText = UiFactory.Label("--", 9f);
+    private readonly Label _disturbText = UiFactory.Label("工况正常", 9f, Theme.TextDim);
 
     private readonly Dictionary<string, Label> _paramValues = new();
     private readonly ListBox _alarmList = new();
@@ -45,13 +44,16 @@ public sealed class OverviewPage : UserControl
             new AnalogGauge { Caption = "出水管温度", Unit = "℃", Maximum = 60, Decimals = 2, WarningFrom = 38 },
             new AnalogGauge { Caption = "1#水箱压力", Unit = "bar", Maximum = 5, Decimals = 2 },
             new AnalogGauge { Caption = "2#水箱压力", Unit = "bar", Maximum = 5, Decimals = 2 },
-            new AnalogGauge { Caption = "出口压力", Unit = "bar", Maximum = 10, Decimals = 2, WarningFrom = 6 }
+            new AnalogGauge { Caption = "3#水箱压力", Unit = "bar", Maximum = 5, Decimals = 2 },
+            new AnalogGauge { Caption = "稳压罐压力", Unit = "bar", Maximum = 10, Decimals = 2, WarningFrom = 5.2 },
+            new AnalogGauge { Caption = "出口压力", Unit = "bar", Maximum = 10, Decimals = 2, WarningFrom = 4.6 }
         };
 
         _bottomTags = new[]
         {
             "Inlet.Temp1", "Inlet.Temp2", "Outlet.Temp",
-            "Tank1.Pressure", "Tank2.Pressure", "Outlet.Pressure"
+            "Tank1.Pressure", "Tank2.Pressure", "Tank3.Pressure",
+            "Manifold.Pressure", "Outlet.Pressure"
         };
 
         BuildLayout();
@@ -68,7 +70,7 @@ public sealed class OverviewPage : UserControl
         {
             Dock = DockStyle.Fill,
             ColumnCount = 3,
-            RowCount = 2,
+            RowCount = 3,
             BackColor = Color.Transparent,
             Margin = new Padding(0),
             Padding = new Padding(0)
@@ -77,14 +79,19 @@ public sealed class OverviewPage : UserControl
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 310f));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 240f));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96f));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 222f));
 
         root.Controls.Add(BuildPressureCard(), 0, 0);
         root.Controls.Add(BuildProcessCard(), 1, 0);
         root.Controls.Add(BuildRightColumn(), 2, 0);
 
+        var simulatorBar = BuildSimulatorBar();
+        root.Controls.Add(simulatorBar, 0, 1);
+        root.SetColumnSpan(simulatorBar, 3);
+
         var bottomCard = BuildBottomCard();
-        root.Controls.Add(bottomCard, 0, 1);
+        root.Controls.Add(bottomCard, 0, 2);
         root.SetColumnSpan(bottomCard, 3);
 
         Controls.Add(root);
@@ -110,21 +117,103 @@ public sealed class OverviewPage : UserControl
 
     private PanelCard BuildProcessCard()
     {
-        var card = Card("工艺流程", "PLC 实时数据驱动");
+        var card = Card("工艺流程", "3 台进水泵 / 3 座水箱 / 3 台循环泵 / 稳压罐");
 
         _process.Dock = DockStyle.Fill;
         _process.Margin = new Padding(0);
 
         _process.Pump1.CommandRequested += (_, _) => TogglePump(_process.Pump1, "Pump1.State", RegisterMap.CmdPump1, "1#进水泵");
         _process.Pump2.CommandRequested += (_, _) => TogglePump(_process.Pump2, "Pump2.State", RegisterMap.CmdPump2, "2#进水泵");
+        _process.Pump3.CommandRequested += (_, _) => TogglePump(_process.Pump3, "Pump3.State", RegisterMap.CmdPump3, "3#进水泵");
         _process.Circ1.CommandRequested += (_, _) => TogglePump(_process.Circ1, "CircPump1.State", RegisterMap.CmdCircPump1, "1#循环泵");
         _process.Circ2.CommandRequested += (_, _) => TogglePump(_process.Circ2, "CircPump2.State", RegisterMap.CmdCircPump2, "2#循环泵");
+        _process.Circ3.CommandRequested += (_, _) => TogglePump(_process.Circ3, "CircPump3.State", RegisterMap.CmdCircPump3, "3#循环泵");
 
         _process.InletValve.CommandRequested += (_, _) => ToggleValve(_process.InletValve, "InletValve.State", RegisterMap.CmdInletValve, "进水阀");
         _process.OutletValve.CommandRequested += (_, _) => ToggleValve(_process.OutletValve, "OutletValve.State", RegisterMap.CmdOutletValve, "出水阀");
 
         card.Controls.Add(_process);
         return card;
+    }
+
+    /// <summary>工况模拟条：只在仿真模式下可用，用来现场演示报警与联锁。</summary>
+    private Control BuildSimulatorBar()
+    {
+        var card = Card("工况模拟", "仅仿真模式可用，注入扰动观察报警与联锁");
+
+        var bar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 6,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0)
+        };
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        for (var i = 0; i < 4; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+        var surgeButton = UiFactory.Button("水锤冲击", true);
+        var cutoffButton = UiFactory.Button("管网停水");
+        var faultButton = UiFactory.Button("循环泵跳闸");
+        var clearButton = UiFactory.Button("恢复工况");
+        foreach (var button in new[] { surgeButton, cutoffButton, faultButton, clearButton })
+        {
+            button.Dock = DockStyle.Fill;
+            button.Margin = new Padding(0, 2, 8, 2);
+        }
+
+        surgeButton.Click += (_, _) => Disturb("surge");
+        cutoffButton.Click += (_, _) => Disturb("cutoff");
+        faultButton.Click += (_, _) => Disturb("fault");
+        clearButton.Click += (_, _) => Disturb("clear");
+
+        bar.Controls.Add(surgeButton, 0, 0);
+        bar.Controls.Add(cutoffButton, 1, 0);
+        bar.Controls.Add(faultButton, 2, 0);
+        bar.Controls.Add(clearButton, 3, 0);
+
+        _disturbText.Dock = DockStyle.Fill;
+        _disturbText.TextAlign = ContentAlignment.MiddleLeft;
+        _disturbText.Margin = new Padding(10, 0, 0, 0);
+        bar.Controls.Add(_disturbText, 4, 0);
+
+        var enabled = _runtime.Simulator is not null;
+        foreach (var button in new[] { surgeButton, cutoffButton, faultButton, clearButton })
+        {
+            button.Enabled = enabled;
+        }
+
+        _disturbText.Text = enabled ? "工况正常" : "当前为真实 PLC 模式，扰动注入不可用";
+        _disturbText.Margin = new Padding(14, 10, 0, 0);
+
+        card.Controls.Add(bar);
+        return card;
+    }
+
+    private void Disturb(string kind)
+    {
+        if (_runtime.Simulator is not { } simulator) return;
+
+        switch (kind)
+        {
+            case "surge":
+                simulator.TriggerSurge(3.2, 8);
+                _runtime.AddLog("[工况] 注入水锤冲击：出口压力骤升");
+                break;
+            case "cutoff":
+                simulator.TriggerWaterCutoff(25);
+                _runtime.AddLog("[工况] 模拟管网停水：进水中断 25s");
+                break;
+            case "fault":
+                simulator.InjectFault("CircPump2", 10);
+                _runtime.AddLog("[工况] 2#循环泵强制跳闸");
+                break;
+            default:
+                simulator.ClearDisturbances();
+                _runtime.AddLog("[工况] 扰动已清除，恢复稳态");
+                break;
+        }
     }
 
     private Control BuildRightColumn()
@@ -185,19 +274,20 @@ public sealed class OverviewPage : UserControl
     private PanelCard BuildParamsCard()
     {
         var card = Card("实时参数", "工程量");
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, BackColor = Color.Transparent };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58f));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42f));
-
-        var rows = new (string Key, string Caption, string Format)[]
+        var rows = new (string Key, string Caption)[]
         {
-            ("Tank1.Level", "1#水箱液位", "F2"),
-            ("Tank2.Level", "2#水箱液位", "F2"),
-            ("Flow.Rate", "瞬时流量", "F1"),
-            ("Inlet.Temp1", "进水温度 1", "F2"),
-            ("Outlet.Temp", "出水温度", "F2"),
-            ("Outlet.Pressure", "出口压力", "F2")
+            ("Tank1.Level", "1#水箱液位"),
+            ("Tank2.Level", "2#水箱液位"),
+            ("Tank3.Level", "3#水箱液位"),
+            ("Flow.Rate", "瞬时流量"),
+            ("Outlet.Pressure", "出口压力"),
+            ("Manifold.Pressure", "稳压罐压力"),
+            ("Surge.Flag", "水锤状态")
         };
+
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = rows.Length, BackColor = Color.Transparent };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55f));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45f));
 
         for (var i = 0; i < rows.Length; i++)
         {
@@ -262,20 +352,17 @@ public sealed class OverviewPage : UserControl
 
     private void WireCommands()
     {
-        _process.Pump1.CommandEnabled = false;
-        _process.Pump2.CommandEnabled = false;
-        _process.Circ1.CommandEnabled = false;
-        _process.Circ2.CommandEnabled = false;
-        _process.InletValve.CommandEnabled = false;
-        _process.OutletValve.CommandEnabled = false;
+        SetCommandEnabled(false);
     }
 
     public void SetCommandEnabled(bool enabled)
     {
         _process.Pump1.CommandEnabled = enabled;
         _process.Pump2.CommandEnabled = enabled;
+        _process.Pump3.CommandEnabled = enabled;
         _process.Circ1.CommandEnabled = enabled;
         _process.Circ2.CommandEnabled = enabled;
+        _process.Circ3.CommandEnabled = enabled;
         _process.InletValve.CommandEnabled = enabled;
         _process.OutletValve.CommandEnabled = enabled;
     }
@@ -285,15 +372,17 @@ public sealed class OverviewPage : UserControl
         var running = view.State == PumpState.Running;
         var target = !running;
         var text = view.State == PumpState.Fault ? $"{name} 复位" : $"{name} {(target ? "启动" : "停止")}";
+        var key = stateTag.Replace(".State", "");
 
-        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, text, stateTag.Replace(".State", "").Replace(".", ""));
+        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, text, key);
         if (!ok) MessageBox.Show(this, message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     private async void ToggleValve(ValveView view, string stateTag, ushort commandAddress, string name)
     {
         var target = !view.IsOpen;
-        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, $"{name} {(target ? "打开" : "关闭")}", stateTag.Replace(".State", "").Replace(".", ""));
+        var key = stateTag.Replace(".State", "");
+        var (ok, message) = await _runtime.ExecuteCommandAsync(commandAddress, target, $"{name} {(target ? "打开" : "关闭")}", key);
         if (!ok) MessageBox.Show(this, message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
@@ -319,23 +408,46 @@ public sealed class OverviewPage : UserControl
 
         _process.Tank1.Value = Get("Tank1.Level");
         _process.Tank2.Value = Get("Tank2.Level");
+        _process.Tank3.Value = Get("Tank3.Level");
 
         _process.Pump1.State = ToPumpState(Get("Pump1.State"));
         _process.Pump2.State = ToPumpState(Get("Pump2.State"));
+        _process.Pump3.State = ToPumpState(Get("Pump3.State"));
         _process.Circ1.State = ToPumpState(Get("CircPump1.State"));
         _process.Circ2.State = ToPumpState(Get("CircPump2.State"));
+        _process.Circ3.State = ToPumpState(Get("CircPump3.State"));
+
         _process.InletValve.IsOpen = Get("InletValve.State") >= 0.5;
         _process.OutletValve.IsOpen = Get("OutletValve.State") >= 0.5;
         _process.FlowText = $"瞬时流量 {Get("Flow.Rate"):F1} m³/h";
+        _process.ManifoldText = $"{Get("Manifold.Pressure"):F2} bar";
+
+        var surge = Get("Surge.Flag") >= 0.5;
+        _process.Surge = surge;
 
         foreach (var pair in _paramValues)
         {
             var tag = _runtime.Catalog.Find(pair.Key);
-            pair.Value.Text = tag is null ? "--" : $"{tag.Format(Get(pair.Key))} {tag.Unit}";
+            if (tag is null)
+            {
+                pair.Value.Text = "--";
+                continue;
+            }
+
+            pair.Value.Text = tag.IsState ? tag.GetStateText(Get(pair.Key)) : $"{tag.Format(Get(pair.Key))} {tag.Unit}";
+            if (tag.Id == "Surge.Flag")
+            {
+                pair.Value.ForeColor = surge ? Theme.Critical : Theme.Running;
+            }
         }
 
+        _disturbText.Text = _runtime.Simulator?.DisturbanceText ?? "工况正常";
+        _disturbText.ForeColor = surge ? Theme.Critical : Theme.TextDim;
+
         var anyRunning = _process.Pump1.State == PumpState.Running || _process.Pump2.State == PumpState.Running ||
-                         _process.Circ1.State == PumpState.Running || _process.Circ2.State == PumpState.Running;
+                         _process.Pump3.State == PumpState.Running ||
+                         _process.Circ1.State == PumpState.Running || _process.Circ2.State == PumpState.Running ||
+                         _process.Circ3.State == PumpState.Running;
 
         _plcLamp.On = e.Connected;
         _plcText.Text = e.Connected ? $"PLC 连接状态 · 正常 ({e.LatencyMs:F0}ms)" : "PLC 连接状态 · 断开";
@@ -397,6 +509,4 @@ public sealed class OverviewPage : UserControl
         base.Dispose(disposing);
     }
 }
-
-
 

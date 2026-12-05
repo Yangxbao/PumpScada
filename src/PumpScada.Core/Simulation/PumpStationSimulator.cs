@@ -3,15 +3,22 @@ using PumpScada.Core.Models;
 namespace PumpScada.Core.Simulation;
 
 /// <summary>
-/// 加压站工艺仿真核心。
-/// 它只维护一块寄存器区，按物料平衡 + 一阶惯性做简化计算。
-/// 因此既可以被进程内仿真客户端直接读写，也可以被 Modbus 从站包装成真实的 502 端口设备，
-/// 这样"没有 PLC"和"有 PLC"跑的是同一套上位机代码。
+/// 加压站工艺仿真核心（v3：3 台进水泵 + 3 台循环泵 + 3 座水箱 + 稳压罐 + 泄压阀）。
+///
+/// 它只维护一块寄存器区，按物料平衡 + 一阶惯性做简化计算，
+/// 因此既可以被进程内仿真客户端直接读写，也可以被 Modbus 从站包装成真实的 502 端口设备。
+/// 额外提供了三个"工况扰动"：水锤冲击、管网停水、设备跳闸，用来演示报警与联锁。
 /// </summary>
 public sealed class PumpStationSimulator
 {
     /// <summary>水箱满量程（m），对应仪表量程 0~3。</summary>
     public const double TankFullScale = 3.0;
+
+    /// <summary>单台进水泵额定流量 m³/h。</summary>
+    public const double PumpFlow = 50;
+
+    /// <summary>单台循环泵额定流量 m³/h。</summary>
+    public const double CircFlow = 45;
 
     private static readonly Dictionary<ushort, double> Scales = new()
     {
@@ -24,37 +31,49 @@ public sealed class PumpStationSimulator
         [RegisterMap.Tank1Pressure] = 100,
         [RegisterMap.Tank2Level] = 100,
         [RegisterMap.Tank2Pressure] = 100,
+        [RegisterMap.Tank3Level] = 100,
+        [RegisterMap.Tank3Pressure] = 100,
+        [RegisterMap.ManifoldPressure] = 100,
         [RegisterMap.FlowRate] = 10
     };
 
     private readonly ushort[] _registers = new ushort[128];
-    private readonly Random _random = new(20240601);
+    private readonly Random _random = new();
     private readonly object _sync = new();
 
     private double _tank1 = 1.62;
     private double _tank2 = 1.35;
+    private double _tank3 = 1.12;
     private double _inletTemp1 = 22.53;
     private double _inletTemp2 = 24.85;
     private double _outletTemp = 26.27;
     private double _inletPressure = 1.98;
     private double _outletPressure = 3.55;
+    private double _manifoldPressure = 3.70;
     private double _flow;
     private double _pump1Hours;
     private double _pump2Hours;
+    private double _pump3Hours;
+
     private int _pump1FaultTimer;
     private int _pump2FaultTimer;
+    private int _pump3FaultTimer;
     private int _circ1FaultTimer;
     private int _circ2FaultTimer;
+    private int _circ3FaultTimer;
+
+    // 扰动工况
+    private double _surgeRemaining;      // 水锤剩余秒数
+    private double _surgeAmplitude;      // 水锤峰值（bar）
+    private double _cutoffRemaining;     // 管网停水剩余秒数
+    private double _reliefRemaining;     // 泄压阀自动开启剩余秒数
 
     public PumpStationSimulator()
     {
         _registers[RegisterMap.CmdInletValve] = 1;
         _registers[RegisterMap.CmdOutletValve] = 1;
         _registers[RegisterMap.CmdPump1] = 1;
-        _registers[RegisterMap.CmdPump2] = 0;
         _registers[RegisterMap.CmdCircPump1] = 1;
-        _registers[RegisterMap.CircPump1State] = 0;
-        _registers[RegisterMap.CircPump2State] = 0;
         PushToRegisters();
     }
 
@@ -63,6 +82,72 @@ public sealed class PumpStationSimulator
 
     /// <summary>外部读写寄存器区时用它加锁，保证一帧数据不会读到"算了一半"的状态。</summary>
     public object SyncRoot => _sync;
+
+    /// <summary>当前扰动描述，给界面显示用。</summary>
+    public string DisturbanceText
+    {
+        get
+        {
+            lock (_sync)
+            {
+                if (_surgeRemaining > 0) return $"水锤冲击中（峰值 +{_surgeAmplitude:F1} bar）";
+                if (_cutoffRemaining > 0) return $"管网停水中（剩 {_cutoffRemaining:F0}s）";
+                if (_reliefRemaining > 0) return "泄压阀自动泄压中";
+                return "工况正常";
+            }
+        }
+    }
+
+    // ---------------- 扰动注入 ----------------
+
+    /// <summary>水锤冲击：出口压力在几秒内骤升，可触发高高限报警与联锁保护。</summary>
+    public void TriggerSurge(double amplitudeBar = 3.2, double seconds = 8)
+    {
+        lock (_sync)
+        {
+            _surgeAmplitude = Math.Clamp(amplitudeBar, 0.5, 5);
+            _surgeRemaining = Math.Clamp(seconds, 1, 30);
+        }
+    }
+
+    /// <summary>管网停水：进水中断，液位持续下降。</summary>
+    public void TriggerWaterCutoff(double seconds = 20)
+    {
+        lock (_sync)
+        {
+            _cutoffRemaining = Math.Clamp(seconds, 3, 120);
+        }
+    }
+
+    /// <summary>设备跳闸：把指定设备打成故障态并撤销启动命令，需人工复位。</summary>
+    public void InjectFault(string deviceKey, int seconds = 8)
+    {
+        lock (_sync)
+        {
+            switch (deviceKey)
+            {
+                case "Pump1": _registers[RegisterMap.CmdPump1] = 0; _pump1FaultTimer = seconds; break;
+                case "Pump2": _registers[RegisterMap.CmdPump2] = 0; _pump2FaultTimer = seconds; break;
+                case "Pump3": _registers[RegisterMap.CmdPump3] = 0; _pump3FaultTimer = seconds; break;
+                case "CircPump1": _registers[RegisterMap.CmdCircPump1] = 0; _circ1FaultTimer = seconds; break;
+                case "CircPump2": _registers[RegisterMap.CmdCircPump2] = 0; _circ2FaultTimer = seconds; break;
+                case "CircPump3": _registers[RegisterMap.CmdCircPump3] = 0; _circ3FaultTimer = seconds; break;
+            }
+        }
+    }
+
+    /// <summary>清空所有扰动（水锤、停水、泄压）。</summary>
+    public void ClearDisturbances()
+    {
+        lock (_sync)
+        {
+            _surgeRemaining = 0;
+            _cutoffRemaining = 0;
+            _reliefRemaining = 0;
+        }
+    }
+
+    // ---------------- 仿真推进 ----------------
 
     /// <summary>推进仿真，seconds 建议 0.1~1 秒；内部做限幅，防止调试时一次跳太大。</summary>
     public void Step(double seconds)
@@ -74,75 +159,108 @@ public sealed class PumpStationSimulator
         {
             bool pump1 = _registers[RegisterMap.CmdPump1] == 1;
             bool pump2 = _registers[RegisterMap.CmdPump2] == 1;
+            bool pump3 = _registers[RegisterMap.CmdPump3] == 1;
             bool circ1 = _registers[RegisterMap.CmdCircPump1] == 1;
             bool circ2 = _registers[RegisterMap.CmdCircPump2] == 1;
+            bool circ3 = _registers[RegisterMap.CmdCircPump3] == 1;
             bool inletValve = _registers[RegisterMap.CmdInletValve] == 1;
             bool outletValve = _registers[RegisterMap.CmdOutletValve] == 1;
+            bool reliefValve = _registers[RegisterMap.CmdReliefValve] == 1;
 
             // 故障中的设备不接受启动命令
             if (TickFault(ref _pump1FaultTimer, RegisterMap.CmdPump1, RegisterMap.Pump1State)) pump1 = false;
             if (TickFault(ref _pump2FaultTimer, RegisterMap.CmdPump2, RegisterMap.Pump2State)) pump2 = false;
+            if (TickFault(ref _pump3FaultTimer, RegisterMap.CmdPump3, RegisterMap.Pump3State)) pump3 = false;
             if (TickFault(ref _circ1FaultTimer, RegisterMap.CmdCircPump1, RegisterMap.CircPump1State)) circ1 = false;
             if (TickFault(ref _circ2FaultTimer, RegisterMap.CmdCircPump2, RegisterMap.CircPump2State)) circ2 = false;
+            if (TickFault(ref _circ3FaultTimer, RegisterMap.CmdCircPump3, RegisterMap.CircPump3State)) circ3 = false;
 
             // 干转保护：液位过低，循环泵跳闸
-            if (circ1 && _tank1 < 0.12)
-            {
-                _registers[RegisterMap.CmdCircPump1] = 0;
-                circ1 = false;
-                _circ1FaultTimer = 6;
-            }
-
-            if (circ2 && _tank2 < 0.12)
-            {
-                _registers[RegisterMap.CmdCircPump2] = 0;
-                circ2 = false;
-                _circ2FaultTimer = 6;
-            }
+            if (circ1 && _tank1 < 0.12) { _registers[RegisterMap.CmdCircPump1] = 0; circ1 = false; _circ1FaultTimer = 6; }
+            if (circ2 && _tank2 < 0.12) { _registers[RegisterMap.CmdCircPump2] = 0; circ2 = false; _circ2FaultTimer = 6; }
+            if (circ3 && _tank3 < 0.12) { _registers[RegisterMap.CmdCircPump3] = 0; circ3 = false; _circ3FaultTimer = 6; }
 
             // 进水泵偶发跳闸，演示"设备故障"报警
-            if (pump1 && _random.NextDouble() < 0.002 * seconds) { _registers[RegisterMap.CmdPump1] = 0; _pump1FaultTimer = 5; }
-            if (pump2 && _random.NextDouble() < 0.002 * seconds) { _registers[RegisterMap.CmdPump2] = 0; _pump2FaultTimer = 5; }
+            if (pump1 && _random.NextDouble() < 0.0015 * seconds) { _registers[RegisterMap.CmdPump1] = 0; _pump1FaultTimer = 5; pump1 = false; }
+            if (pump3 && _random.NextDouble() < 0.0015 * seconds) { _registers[RegisterMap.CmdPump3] = 0; _pump3FaultTimer = 5; pump3 = false; }
 
-            // 物料平衡：两台水箱接同一根进/出水总管，进出水按 50/50 分配；
-            // 液位接近满/空时用浮球阀特性自动限流，避免模型一直顶到极限。
-            double inflow = inletValve ? (pump1 ? 50 : 0) + (pump2 ? 50 : 0) : 0;
-            double outflow = outletValve ? (circ1 ? 45 : 0) + (circ2 ? 45 : 0) : 0;
+            // 扰动计时
+            if (_surgeRemaining > 0) _surgeRemaining = Math.Max(0, _surgeRemaining - seconds);
+            if (_cutoffRemaining > 0) _cutoffRemaining = Math.Max(0, _cutoffRemaining - seconds);
+            if (_reliefRemaining > 0) _reliefRemaining = Math.Max(0, _reliefRemaining - seconds);
 
-            double net1 = inflow * 0.5 * FillFactor(_tank1) - outflow * 0.5 * DrainFactor(_tank1);
-            double net2 = inflow * 0.5 * FillFactor(_tank2) - outflow * 0.5 * DrainFactor(_tank2);
+            // 偶发水锤（平均十几次运行才会碰上一次），让演示不那么"死"
+            if (_surgeRemaining <= 0 && _random.NextDouble() < 0.00035 * seconds)
+            {
+                TriggerSurge(_random.NextDouble() * 1.4 + 1.6, 6 + _random.NextDouble() * 4);
+            }
 
-            _tank1 = Math.Clamp(_tank1 + net1 * 0.0016 * seconds, 0, TankFullScale);
-            _tank2 = Math.Clamp(_tank2 + net2 * 0.0016 * seconds, 0, TankFullScale);
+            bool waterAvailable = inletValve && _cutoffRemaining <= 0;
 
-            // 出口压力：静扬程 + 运行泵叠加，一阶惯性跟随，避免数值突跳
+            // 物料平衡：三座水箱接同一根进/出水总管，进出水按 1/3 分配；
+            // 液位接近满/空时用浮球阀特性自动限流。
+            double inflow = waterAvailable ? (pump1 ? PumpFlow : 0) + (pump2 ? PumpFlow : 0) + (pump3 ? PumpFlow : 0) : 0;
+            double outflow = outletValve ? (circ1 ? CircFlow : 0) + (circ2 ? CircFlow : 0) + (circ3 ? CircFlow : 0) : 0;
+
+            _tank1 = Math.Clamp(_tank1 + (inflow / 3.0 * FillFactor(_tank1) - outflow / 3.0 * DrainFactor(_tank1)) * 0.0016 * seconds, 0, TankFullScale);
+            _tank2 = Math.Clamp(_tank2 + (inflow / 3.0 * FillFactor(_tank2) - outflow / 3.0 * DrainFactor(_tank2)) * 0.0016 * seconds, 0, TankFullScale);
+            _tank3 = Math.Clamp(_tank3 + (inflow / 3.0 * FillFactor(_tank3) - outflow / 3.0 * DrainFactor(_tank3)) * 0.0016 * seconds, 0, TankFullScale);
+
+            int runningCirc = (circ1 ? 1 : 0) + (circ2 ? 1 : 0) + (circ3 ? 1 : 0);
+            double avgLevel = (_tank1 + _tank2 + _tank3) / 3.0;
+
+            // 出口压力：静扬程 + 运行泵叠加 + 水锤冲击 - 泄压
+            double surge = _surgeRemaining > 0
+                ? _surgeAmplitude * (_surgeRemaining / 8.0)
+                : 0;
+            double relief = reliefValve || _reliefRemaining > 0 ? 1.35 : 0;
+
             double targetOutlet = 1.55
-                                  + (circ1 ? 1.45 : 0)
-                                  + (circ2 ? 1.45 : 0)
-                                  + _tank1 * 0.25
-                                  + _tank2 * 0.12;
-            _outletPressure += (targetOutlet - _outletPressure) * Math.Min(1, 0.35 * seconds);
-            _outletPressure = Math.Clamp(_outletPressure + Noise(0.012), 0, 9.99);
+                                  + runningCirc * 1.30
+                                  + avgLevel * 0.22
+                                  + surge
+                                  - relief;
 
-            // 进口压力：开泵越多抽吸越厉害
-            double targetInlet = 2.05 - (pump1 ? 0.10 : 0) - (pump2 ? 0.22 : 0);
+            // 水锤上升要"快"（冲击），回落要"慢"（惯性），这样压力表看起来才像真的
+            var followRate = targetOutlet > _outletPressure ? 1.6 : 0.35;
+            _outletPressure += (targetOutlet - _outletPressure) * Math.Min(1, followRate * seconds);
+            _outletPressure = Math.Clamp(_outletPressure + Noise(0.015), 0, 9.99);
+
+            // 超压保护：母管压力过高时自动开泄压阀 6 秒
+            if (_outletPressure > 5.4 && _reliefRemaining <= 0)
+            {
+                _reliefRemaining = 6;
+            }
+
+            double count = runningCirc * 0.18;
+            _manifoldPressure += ((_outletPressure + 0.12 + count + surge * 0.25 - relief) - _manifoldPressure) * Math.Min(1, 0.5 * seconds);
+            _manifoldPressure = Math.Clamp(_manifoldPressure + Noise(0.012), 0, 9.99);
+
+            // 进口压力：开泵越多抽吸越厉害；停水时压力塌陷
+            double targetInlet = 2.05
+                                 - (pump1 ? 0.10 : 0)
+                                 - (pump2 ? 0.22 : 0)
+                                 - (pump3 ? 0.16 : 0)
+                                 - (_cutoffRemaining > 0 ? 1.5 : 0);
             _inletPressure += (targetInlet - _inletPressure) * Math.Min(1, 0.5 * seconds);
             _inletPressure = Math.Clamp(_inletPressure + Noise(0.010), 0, 9.99);
 
-            double targetFlow = outletValve ? (inflow + (circ1 ? 45 : 0) + (circ2 ? 45 : 0)) / 2.0 : 0;
+            double targetFlow = outletValve ? (inflow + runningCirc * CircFlow) / 2.0 : 0;
+            if (_surgeRemaining > 0) targetFlow *= 1.15;    // 水锤伴随流量冲击
             _flow += (targetFlow - _flow) * Math.Min(1, 0.5 * seconds);
-            _flow = Math.Clamp(_flow + Noise(0.4), 0, 200);
+            _flow = Math.Clamp(_flow + Noise(0.4), 0, 250);
 
             // 温度：环境温度 + 负荷温升，缓慢随机游走
-            double load = (_flow / 100.0) * 3.0;
+            double load = (_flow / 150.0) * 3.0;
             _inletTemp1 = Math.Clamp(Walk(_inletTemp1, 22.5 + load, seconds, 0.05), 0, 99);
             _inletTemp2 = Math.Clamp(Walk(_inletTemp2, 24.8 + load, seconds, 0.05), 0, 99);
             _outletTemp = Math.Clamp(Walk(_outletTemp, _inletTemp1 + 3.6 + load * 0.6, seconds, 0.06), 0, 120);
 
             if (pump1) _pump1Hours += seconds / 3600.0;
             if (pump2) _pump2Hours += seconds / 3600.0;
+            if (pump3) _pump3Hours += seconds / 3600.0;
 
-            PushToRegisters();
+            PushToRegisters(circ1, circ2, circ3);
         }
     }
 
@@ -156,7 +274,7 @@ public sealed class PumpStationSimulator
         return true;
     }
 
-    private void PushToRegisters()
+    private void PushToRegisters(bool circ1 = false, bool circ2 = false, bool circ3 = false)
     {
         SetScaled(RegisterMap.InletPressure, _inletPressure);
         SetScaled(RegisterMap.OutletPressure, _outletPressure);
@@ -167,17 +285,25 @@ public sealed class PumpStationSimulator
         SetScaled(RegisterMap.Tank1Pressure, 0.55 + _tank1 * 0.68);
         SetScaled(RegisterMap.Tank2Level, _tank2);
         SetScaled(RegisterMap.Tank2Pressure, 0.50 + _tank2 * 0.66);
+        SetScaled(RegisterMap.Tank3Level, _tank3);
+        SetScaled(RegisterMap.Tank3Pressure, 0.48 + _tank3 * 0.64);
+        SetScaled(RegisterMap.ManifoldPressure, _manifoldPressure);
         SetScaled(RegisterMap.FlowRate, _flow);
 
         SetState(RegisterMap.Pump1State, RegisterMap.CmdPump1);
         SetState(RegisterMap.Pump2State, RegisterMap.CmdPump2);
+        SetState(RegisterMap.Pump3State, RegisterMap.CmdPump3);
         SetState(RegisterMap.CircPump1State, RegisterMap.CmdCircPump1);
         SetState(RegisterMap.CircPump2State, RegisterMap.CmdCircPump2);
+        SetState(RegisterMap.CircPump3State, RegisterMap.CmdCircPump3);
         SetState(RegisterMap.InletValveState, RegisterMap.CmdInletValve);
         SetState(RegisterMap.OutletValveState, RegisterMap.CmdOutletValve);
 
         _registers[RegisterMap.Pump1Hours] = (ushort)Math.Min(65535, _pump1Hours);
         _registers[RegisterMap.Pump2Hours] = (ushort)Math.Min(65535, _pump2Hours);
+        _registers[RegisterMap.Pump3Hours] = (ushort)Math.Min(65535, _pump3Hours);
+
+        _registers[RegisterMap.SurgeFlag] = (ushort)(_surgeRemaining > 0 ? 1 : 0);
     }
 
     private void SetState(ushort stateAddress, ushort commandAddress)

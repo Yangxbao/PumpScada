@@ -13,8 +13,10 @@ public sealed class DevicePage : UserControl
     {
         ["Pump1"] = Core.Models.RegisterMap.CmdPump1,
         ["Pump2"] = Core.Models.RegisterMap.CmdPump2,
+        ["Pump3"] = Core.Models.RegisterMap.CmdPump3,
         ["CircPump1"] = Core.Models.RegisterMap.CmdCircPump1,
         ["CircPump2"] = Core.Models.RegisterMap.CmdCircPump2,
+        ["CircPump3"] = Core.Models.RegisterMap.CmdCircPump3,
         ["InletValve"] = Core.Models.RegisterMap.CmdInletValve,
         ["OutletValve"] = Core.Models.RegisterMap.CmdOutletValve
     };
