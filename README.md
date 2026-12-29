@@ -1,55 +1,10 @@
-<div align="center">
+<img src=".github/cover.svg" width="100%" alt="PumpScada — C#  /  .NET 8  /  Modbus" />
 
-# PumpScada
+**PumpScada**　二次供水加压站监控与仿真。模拟水锤、停水或泵组跳闸，观察报警与联锁动作，回放压力曲线。
 
-**智慧加压站 SCADA 上位机 · C# 工控方向的完整工程样板**
+[快速开始](#快速开始)　·　[界面](#界面一览)　·　[架构](#架构设计)
 
-.NET 8 + WinForms + GDI+ 全自绘界面 · 手写 Modbus TCP/RTU 协议栈 · SQLite 时序归档 · 报警 / 权限 / 联锁 / 台账 / 班报一整套现场能力
-
-[![build](https://github.com/Yangxbao/PumpScada/actions/workflows/build.yml/badge.svg)](https://github.com/Yangxbao/PumpScada/actions/workflows/build.yml)
-[![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![WinForms](https://img.shields.io/badge/UI-WinForms%20%2B%20GDI%2B-0b63a3)](https://learn.microsoft.com/dotnet/desktop/winforms/)
-[![Modbus](https://img.shields.io/badge/Protocol-Modbus%20TCP%20%2F%20RTU-2ea043)](#-通信层手写协议栈)
-[![SQLite](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)](#-数据层)
-[![tests](https://img.shields.io/badge/tests-40%20passed-success)](#-工程质量)
-[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
-
-<img src="docs/images/page_overview.png" alt="监控总览" width="100%">
-
-</div>
-
-> 这不是"拖控件 + 定时刷新"的课程作业。通信、仿真、报警、联锁、权限、归档、班报各自成层，界面全部 GDI+ 手绘，没有 SunnyUI、没有 HslControls、没有第三方 Modbus 库。
-
----
-
-## 目录
-
-- [为什么做这个项目](#-为什么做这个项目)
-- [界面一览](#-界面一览)
-- [核心特性](#-核心特性)
-- [技术栈](#-技术栈)
-- [架构设计](#-架构设计)
-- [工艺仿真模型](#-工艺仿真模型)
-- [快速开始](#-快速开始)
-- [目录结构](#-目录结构)
-- [工程质量](#-工程质量)
-- [Roadmap](#-roadmap)
-- [参考项目](#-参考项目)
-- [License](#-license)
-
----
-
-## 为什么做这个项目
-
-学 C# 上位机，最容易卡在"会拖控件，但不知道真实工控软件长什么样"。这个仓库把一套二次供水加压站（小区泵房）的上位机**按现场交付标准**做完整：
-
-- 现场设备是 PLC，上位机要**说协议**，所以手写了 Modbus TCP 与 RTU，而不是引用一个库了事；
-- 现场有**事故**，所以做了水锤冲击、管网停水、泵组跳闸三种可注入扰动，配上报警、联锁、超压泄放；
-- 现场要**追责**，所以有四级角色、PBKDF2 密码、只追加的审计流水；
-- 现场要**交报表**，所以有设备台账（运行小时/启停/故障/保养倒计时）和三班倒水量电耗班报；
-- 现场界面要**一眼看懂**，所以工艺流程图、仪表、水箱、泵、阀门全部自绘，1700×860 逻辑画布等比缩放。
-
----
+![泵站监控总览](docs/images/page_overview.png)
 
 ## 界面一览
 
@@ -326,4 +281,4 @@ PumpScada/
 
 <div align="center"><sub>如果这个项目对你的 C# 上位机学习有帮助，点个 ⭐ 就是最好的支持</sub></div>
 
-
+[![build](https://github.com/Yangxbao/PumpScada/actions/workflows/build.yml/badge.svg)](https://github.com/Yangxbao/PumpScada/actions/workflows/build.yml)
